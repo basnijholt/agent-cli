@@ -156,6 +156,48 @@ def test_load_qwen3_asr_uses_multimodal_model(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize(
+    ("config_error", "unsupported_cohere"),
+    [
+        (ValueError("Unsupported model type cohere_asr_v2"), True),
+        (KeyError("cohere_asr_v2"), True),
+        (ValueError("Invalid model configuration"), False),
+        (KeyError("model_type"), False),
+    ],
+)
+def test_load_model_config_error(
+    monkeypatch: pytest.MonkeyPatch,
+    config_error: ValueError | KeyError,
+    unsupported_cohere: bool,
+) -> None:
+    """Give upgrade instructions only when Transformers rejects cohere_asr_v2."""
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(
+            AutoConfig=SimpleNamespace(from_pretrained=Mock(side_effect=config_error)),
+            AutoModelForMultimodalLM=object(),
+            AutoModelForSpeechSeq2Seq=object(),
+            AutoProcessor=object(),
+        ),
+    )
+    monkeypatch.setattr(backend, "set_process_title", lambda _title: None)
+
+    with pytest.raises(RuntimeError if unsupported_cohere else type(config_error)) as raised:
+        backend._load_model_in_subprocess("CohereLabs/cohere-transcribe-2.0", "cpu", None, False)
+
+    if unsupported_cohere:
+        assert raised.value.__cause__ is config_error
+        message = str(raised.value)
+        assert "transformers>=5.27.0" in message
+        assert "torch>=2.6" in message
+        assert "jinja2>=3.1.6" in message
+        assert 'pip install -U "agent-cli[whisper-transformers]"' in message
+    else:
+        assert raised.value is config_error
+
+
+@pytest.mark.parametrize(
     ("model_name", "model_type", "expects_remote_code", "device", "bf16_supported", "dtype"),
     [
         ("openai/whisper-tiny", "whisper", False, "auto", None, "float32"),

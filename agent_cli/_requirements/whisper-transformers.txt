@@ -204,7 +204,6 @@ nvidia-nvtx==13.0.85 ; sys_platform == 'linux'
     # via cuda-toolkit
 packaging==24.2
     # via
-    #   agent-cli
     #   huggingface-hub
     #   kernels
     #   lazy-loader

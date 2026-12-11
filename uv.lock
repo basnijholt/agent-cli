@@ -188,7 +188,6 @@ whisper-transformers = [
     { name = "fastapi", extra = ["standard"] },
     { name = "jinja2" },
     { name = "librosa" },
-    { name = "packaging" },
     { name = "torch" },
     { name = "transformers" },
 ]
@@ -256,7 +255,6 @@ requires-dist = [
     { name = "openai", marker = "extra == 'memory'", specifier = ">=1.0.0" },
     { name = "openai", marker = "extra == 'rag'", specifier = ">=1.0.0" },
     { name = "openai", marker = "extra == 'vectordb'", specifier = ">=1.0.0" },
-    { name = "packaging", marker = "extra == 'whisper-transformers'" },
     { name = "pip", marker = "python_full_version < '3.14' and extra == 'kokoro'" },
     { name = "piper-tts", marker = "extra == 'piper'", specifier = ">=1.2.0" },
     { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.0.0" },

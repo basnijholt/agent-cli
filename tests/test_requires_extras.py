@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
-import sys
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest.mock import patch
 
 import pytest
@@ -234,70 +232,6 @@ class TestResolveExtrasForInstall:
 
 class TestCheckAndInstallExtras:
     """Test the _check_and_install_extras function."""
-
-    @pytest.mark.usefixtures("check_real_extras")
-    @pytest.mark.parametrize("auto_install", [True, False])
-    @pytest.mark.parametrize("uv_path", [None, "uv"])
-    @pytest.mark.parametrize(
-        ("package", "old_version"),
-        [("transformers", "5.16.1"), ("torch", "2.5.1"), ("jinja2", "3.1.5")],
-    )
-    def test_whisper_transformers_detects_stale_install(
-        self, auto_install: bool, uv_path: str | None, package: str, old_version: str
-    ) -> None:
-        """Old but importable dependencies must trigger repair or an install hint."""
-        installed = {
-            "transformers": "5.27.0",
-            "torch": "2.6.0+cu124",
-            "jinja2": "3.1.6",
-            "librosa": "0.10.0",
-        }
-        compatible = installed[package]
-        installed[package] = old_version
-
-        def upgrade(cmd: list[str], **_kwargs: object) -> CompletedProcess[bytes]:
-            installed[package] = compatible
-            return CompletedProcess(cmd, 0)
-
-        with (
-            patch("agent_cli.core.deps.find_spec", return_value=object()),
-            patch("agent_cli.core.deps.installed_version", side_effect=installed.__getitem__),
-            patch("agent_cli.core.deps._get_auto_install_setting", return_value=auto_install),
-            patch("agent_cli.core.deps._is_uvx_cache", return_value=False),
-            patch("agent_cli.core.deps.is_uv_tool_install", return_value=False),
-            patch("agent_cli.core.deps._in_virtualenv", return_value=True),
-            patch("agent_cli.core.deps._find_runtime_uv", return_value=uv_path),
-            patch("agent_cli.core.deps.subprocess.run", side_effect=upgrade) as mock_install,
-            patch("agent_cli.core.deps._maybe_reexec_after_install"),
-            patch("agent_cli.core.deps.print_error_message") as mock_error,
-        ):
-            result = _check_and_install_extras(("whisper-transformers",))
-
-        if auto_install:
-            assert not result
-            cmd = (
-                [uv_path, "pip", "install", "--python", sys.executable]
-                if uv_path
-                else [sys.executable, "-m", "pip", "install"]
-            )
-            mock_install.assert_called_once_with(
-                [
-                    *cmd,
-                    "fastapi[standard]",
-                    "packaging",
-                    "jinja2>=3.1.6",
-                    "librosa>=0.10.0",
-                    "torch>=2.6",
-                    "transformers>=5.27.0",
-                ],
-                check=False,
-                capture_output=True,
-            )
-            mock_error.assert_not_called()
-        else:
-            assert result == ["whisper-transformers"]
-            mock_install.assert_not_called()
-            assert "agent-cli install-extras whisper-transformers" in mock_error.call_args.args[0]
 
     def test_returns_empty_when_all_installed(self) -> None:
         """Should return empty list when all extras are already installed."""

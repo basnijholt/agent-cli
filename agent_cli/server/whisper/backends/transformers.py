@@ -213,11 +213,21 @@ def _load_model_in_subprocess(
 
     allow_remote_code = trust_remote_code or requires_remote_code(model_name)
 
-    model_config = AutoConfig.from_pretrained(
-        model_name,
-        cache_dir=download_root,
-        trust_remote_code=allow_remote_code,
-    )
+    try:
+        model_config = AutoConfig.from_pretrained(
+            model_name,
+            cache_dir=download_root,
+            trust_remote_code=allow_remote_code,
+        )
+    except (KeyError, ValueError) as exc:
+        if "cohere_asr_v2" not in str(exc):
+            raise
+        msg = (
+            "Cohere Transcribe 2.0 requires transformers>=5.27.0, torch>=2.6, and jinja2>=3.1.6. "
+            'Run `pip install -U "agent-cli[whisper-transformers]"` or upgrade transformers '
+            "and jinja2 in your existing PyTorch environment."
+        )
+        raise RuntimeError(msg) from exc
     is_qwen3_asr = model_config.model_type == "qwen3_asr"
     is_cohere_asr_v2 = model_config.model_type == "cohere_asr_v2"
     model_class = AutoModelForMultimodalLM if is_qwen3_asr else AutoModelForSpeechSeq2Seq

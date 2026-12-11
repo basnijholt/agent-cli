@@ -10,8 +10,6 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from importlib.metadata import PackageNotFoundError
-from importlib.metadata import version as installed_version
 from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
@@ -93,31 +91,6 @@ EXTRAS: dict[str, tuple[str, list[str]]] = {
 }
 
 
-# Keep in sync with the published whisper-transformers extra.
-_WHISPER_TRANSFORMERS_MIN_VERSIONS = {
-    "jinja2": "3.1.6",
-    "librosa": "0.10.0",
-    "torch": "2.6",
-    "transformers": "5.27.0",
-}
-
-
-def _check_whisper_transformers_versions() -> bool:
-    """Detect stale backend dependencies without importing the inference stack."""
-    try:
-        from packaging.version import InvalidVersion, Version  # noqa: PLC0415
-    except ImportError:
-        return False
-
-    try:
-        return all(
-            Version(installed_version(package)) >= Version(minimum)
-            for package, minimum in _WHISPER_TRANSFORMERS_MIN_VERSIONS.items()
-        )
-    except (PackageNotFoundError, InvalidVersion):
-        return False
-
-
 def _check_package_installed(pkg: str) -> bool:
     """Check if a single package is installed."""
     top_module = pkg.split(".", maxsplit=1)[0]
@@ -128,7 +101,7 @@ def _check_package_installed(pkg: str) -> bool:
 
 
 def _check_extra_installed(extra: str) -> bool:
-    """Check if an extra is ready to use without importing its modules.
+    """Check if packages for an extra are installed using find_spec (no actual import).
 
     Supports `|` syntax for alternatives: "piper|kokoro" means ANY of these extras.
     For regular extras, ALL packages must be installed.
@@ -141,9 +114,8 @@ def _check_extra_installed(extra: str) -> bool:
         return False  # Unknown extra, trigger install attempt to surface error
     _, packages = EXTRAS[extra]
 
-    if not all(_check_package_installed(pkg) for pkg in packages):
-        return False
-    return extra != "whisper-transformers" or _check_whisper_transformers_versions()
+    # All packages must be installed
+    return all(_check_package_installed(pkg) for pkg in packages)
 
 
 # -- Formatting (for error messages) --
@@ -390,21 +362,6 @@ def _uv_tool_extra_args(
     return args
 
 
-def _extra_install_args(extra: str) -> list[str]:
-    """Install against minimums when the user already has a PyTorch build."""
-    if extra == "whisper-transformers" and _check_package_installed("torch"):
-        # A pinned export would replace compatible CUDA or CPU-specific wheels.
-        return [
-            "fastapi[standard]",
-            "packaging",
-            *(
-                f"{package}>={minimum}"
-                for package, minimum in _WHISPER_TRANSFORMERS_MIN_VERSIONS.items()
-            ),
-        ]
-    return ["-r", str(_requirements_path(extra))]
-
-
 def install_extras_impl(extras: list[str], *, quiet: bool = False) -> bool:
     """Install extras. Returns True on success, False on failure."""
     if is_uv_tool_install():
@@ -414,13 +371,15 @@ def install_extras_impl(extras: list[str], *, quiet: bool = False) -> bool:
 
     cmd = _install_cmd()
     for extra in extras:
+        req_file = _requirements_path(extra)
         if not quiet:
             console.print(f"Installing [cyan]{extra}[/]...")
         result = subprocess.run(
             [
                 *cmd,
                 *_uv_pip_extra_args(extra, cmd),
-                *_extra_install_args(extra),
+                "-r",
+                str(req_file),
                 *_uv_pip_extra_requirements(extra, cmd),
             ],
             check=False,
