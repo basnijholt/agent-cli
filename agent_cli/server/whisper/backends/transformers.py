@@ -10,6 +10,7 @@ import time
 import traceback
 import wave
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
@@ -186,6 +187,24 @@ _state = _SubprocessState()
 # --- Subprocess worker functions (run in isolated process) ---
 
 
+def _cuda_supports_bf16(torch_module: Any, device: str) -> bool:
+    """Check native BF16 support on the selected CUDA device."""
+    cuda = torch_module.cuda
+    probe = getattr(cuda, "is_bf16_supported", None)
+    if probe is None:
+        return False
+
+    device_context = (
+        cuda.device(device) if device != "cuda" and hasattr(cuda, "device") else nullcontext()
+    )
+    with device_context:
+        try:
+            return bool(probe(including_emulation=False))
+        except TypeError:
+            # Older PyTorch versions don't accept the including_emulation argument.
+            return bool(probe())
+
+
 def _load_model_in_subprocess(
     model_name: str,
     device: str,
@@ -243,11 +262,7 @@ def _load_model_in_subprocess(
         trust_remote_code=allow_remote_code,
     )
     dtype = torch.float16 if device != "cpu" else torch.float32
-    if (
-        is_cohere_asr_v2
-        and device.startswith("cuda")
-        and getattr(torch.cuda, "is_bf16_supported", lambda: False)()
-    ):
+    if is_cohere_asr_v2 and device.startswith("cuda") and _cuda_supports_bf16(torch, device):
         dtype = torch.bfloat16
     _state.model = model_class.from_pretrained(
         model_name,

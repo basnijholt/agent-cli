@@ -9,7 +9,7 @@ import traceback
 import wave
 import weakref
 from concurrent.futures import Future
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from concurrent.futures import ProcessPoolExecutor
 
 from agent_cli.server.whisper.backends import audio as audio_preparation
@@ -307,6 +308,65 @@ def test_load_non_qwen_models_preserves_speech_seq2seq_path(
     is_cohere_asr_v2 = model_type == "cohere_asr_v2"
     assert backend._state.is_cohere_asr_v2 is is_cohere_asr_v2
     assert backend._state.model.generation_config.max_length == (None if is_cohere_asr_v2 else 512)
+
+
+@pytest.mark.parametrize(
+    ("device", "native_bf16_device", "dtype"),
+    [
+        pytest.param("cuda:1", "cuda:1", "bfloat16", id="native-bf16"),
+        pytest.param("cuda:1", "cuda:0", "float16", id="emulation-only"),
+        pytest.param("cuda", "cuda:0", "bfloat16", id="implicit-device"),
+    ],
+)
+def test_load_cohere_v2_uses_native_bf16_on_selected_cuda_device(
+    monkeypatch: pytest.MonkeyPatch,
+    device: str,
+    native_bf16_device: str,
+    dtype: str,
+) -> None:
+    """Probe the selected GPU, not a different current GPU or emulated support."""
+    current_device = "cuda:0"
+    probes: list[tuple[str, bool]] = []
+
+    @contextmanager
+    def cuda_device(device: str) -> Iterator[None]:
+        nonlocal current_device
+        previous_device = current_device
+        current_device = device
+        try:
+            yield
+        finally:
+            current_device = previous_device
+
+    def is_bf16_supported(*, including_emulation: bool = True) -> bool:
+        probes.append((current_device, including_emulation))
+        return including_emulation or current_device == native_bf16_device
+
+    cuda = SimpleNamespace(device=cuda_device, is_bf16_supported=is_bf16_supported)
+    load_model = Mock(return_value=_FakeLoadedModel())
+    config = SimpleNamespace(model_type="cohere_asr_v2")
+    monkeypatch.setitem(
+        sys.modules,
+        "torch",
+        SimpleNamespace(cuda=cuda, float16="float16", bfloat16="bfloat16"),
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "transformers",
+        SimpleNamespace(
+            AutoConfig=SimpleNamespace(from_pretrained=Mock(return_value=config)),
+            AutoModelForSpeechSeq2Seq=SimpleNamespace(from_pretrained=load_model),
+            AutoProcessor=SimpleNamespace(from_pretrained=Mock()),
+        ),
+    )
+    monkeypatch.setattr(backend, "_state", backend._SubprocessState())
+    monkeypatch.setattr(backend, "set_process_title", lambda _title: None)
+
+    backend._load_model_in_subprocess("CohereLabs/cohere-transcribe-2.0", device, None, False)
+
+    assert load_model.call_args.kwargs["dtype"] == dtype
+    assert probes == [("cuda:0" if device == "cuda" else device, False)]
+    assert current_device == "cuda:0"
 
 
 def test_transcribe_qwen3_asr_returns_parsed_transcription(
