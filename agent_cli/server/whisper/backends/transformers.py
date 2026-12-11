@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import tempfile
 import time
@@ -13,6 +14,8 @@ from dataclasses import dataclass
 from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Literal
+
+from httpx import HTTPError
 
 from agent_cli.core.process import set_process_title
 from agent_cli.server.whisper.backends.audio import prepare_wav_audio
@@ -67,6 +70,45 @@ def requires_remote_code(model_name: str) -> bool:
     """Return True for transformers ASR models this backend trusts by default."""
     resolved_model = _resolve_model_name(model_name)
     return resolved_model.startswith(_REMOTE_CODE_MODEL_PREFIXES)
+
+
+def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[str] | None:
+    """Read Cohere 2.0 capabilities without loading weights or running Hub code.
+
+    None retains the existing Wyoming capabilities for other known processors.
+    An empty list means no language capabilities could be verified.
+    """
+    resolved = _resolve_model_name(model_name)
+    if resolved.startswith(("openai/whisper-", "distil-whisper/")) or requires_remote_code(
+        resolved
+    ):
+        return None
+
+    path = Path(resolved)
+    filename = "processor_config.json"
+    try:
+        if path.is_dir():
+            path /= filename
+        else:
+            from huggingface_hub import hf_hub_download  # noqa: PLC0415
+
+            path = Path(hf_hub_download(resolved, filename, cache_dir=cache_dir, etag_timeout=3))
+        config = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            return []
+        if config.get("processor_class") not in (
+            None,
+            "CohereAsrV2Processor",
+        ) and not resolved.lower().startswith("coherelabs/cohere-transcribe-2."):
+            return None
+        languages = config["prompt_slots"]["language"]["values"]
+    except (HTTPError, ImportError, KeyError, OSError, TypeError, ValueError):
+        logger.debug("Could not read language capabilities for %s", resolved, exc_info=True)
+        return []
+
+    if not isinstance(languages, list):
+        return []
+    return [code for code in languages if isinstance(code, str) and code]
 
 
 def _is_cohere_asr_model() -> bool:

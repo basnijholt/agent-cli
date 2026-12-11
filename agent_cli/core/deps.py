@@ -390,6 +390,21 @@ def _uv_tool_extra_args(
     return args
 
 
+def _extra_install_args(extra: str) -> list[str]:
+    """Install against minimums when the user already has a PyTorch build."""
+    if extra == "whisper-transformers" and _check_package_installed("torch"):
+        # A pinned export would replace compatible CUDA or CPU-specific wheels.
+        return [
+            "fastapi[standard]",
+            "packaging",
+            *(
+                f"{package}>={minimum}"
+                for package, minimum in _WHISPER_TRANSFORMERS_MIN_VERSIONS.items()
+            ),
+        ]
+    return ["-r", str(_requirements_path(extra))]
+
+
 def install_extras_impl(extras: list[str], *, quiet: bool = False) -> bool:
     """Install extras. Returns True on success, False on failure."""
     if is_uv_tool_install():
@@ -399,15 +414,13 @@ def install_extras_impl(extras: list[str], *, quiet: bool = False) -> bool:
 
     cmd = _install_cmd()
     for extra in extras:
-        req_file = _requirements_path(extra)
         if not quiet:
             console.print(f"Installing [cyan]{extra}[/]...")
         result = subprocess.run(
             [
                 *cmd,
                 *_uv_pip_extra_args(extra, cmd),
-                "-r",
-                str(req_file),
+                *_extra_install_args(extra),
                 *_uv_pip_extra_requirements(extra, cmd),
             ],
             check=False,

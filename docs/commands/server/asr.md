@@ -332,6 +332,7 @@ agent-cli daemon install whisper -- \
 - Omit `language` and leave `--default-language` unset to let the model auto-detect the spoken language. Auto mode does not return the detected language code; the server reports `unknown`.
 - To choose a language explicitly, use one of the 14 supported codes: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`.
 - Audio longer than 35 seconds is automatically split into chunks and reassembled into one transcript.
+- Wyoming advertises the default checkpoint's languages from its processor metadata. When running offline, download the checkpoint first so Home Assistant can discover those languages.
 - The server does not support translation, timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
 
 ### Cohere Transcribe 03-2026 (legacy)

@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from functools import partial
 from typing import TYPE_CHECKING
 
 from wyoming.asr import Transcribe, Transcript
 from wyoming.audio import AudioChunk, AudioChunkConverter, AudioStop
+from wyoming.error import Error
 from wyoming.info import AsrModel, AsrProgram, Attribution, Describe, Info
 from wyoming.server import AsyncEventHandler, AsyncServer
 
 from agent_cli import constants
 from agent_cli.server.common import run_wyoming_server
+from agent_cli.server.whisper.backends.base import InvalidAudioError, UnsupportedRequestError
+from agent_cli.server.whisper.backends.transformers import get_checkpoint_languages
 from agent_cli.server.whisper.languages import WHISPER_LANGUAGE_CODES
 from agent_cli.services import pcm_to_wav
 
@@ -119,17 +123,18 @@ class WyomingWhisperHandler(AsyncEventHandler):
                 task="transcribe",
                 initial_prompt=self._initial_prompt,
             )
-
-            logger.info("Wyoming transcription: %s", result.text[:100] if result.text else "")
-            await self.write_event(Transcript(text=result.text).event())
-
+        except (InvalidAudioError, UnsupportedRequestError) as exc:
+            response = Error(text=str(exc)).event()
         except Exception:
             logger.exception("Wyoming transcription failed")
-            await self.write_event(Transcript(text="").event())
+            response = Error(text="Transcription failed.").event()
+        else:
+            logger.info("Wyoming transcription: %s", result.text[:100] if result.text else "")
+            response = Transcript(text=result.text).event()
 
-        # Reset state for next request
         self._language = None
         self._initial_prompt = None
+        await self.write_event(response)
         return False
 
     def _handle_transcribe(self, event: Event) -> bool:
@@ -148,21 +153,26 @@ class WyomingWhisperHandler(AsyncEventHandler):
         """Handle describe event - return server capabilities."""
         logger.debug("Describe event")
 
-        # Get list of available models
-        models = [
-            AsrModel(
-                name=status.name,
-                description=f"Whisper {status.name}",
-                attribution=Attribution(
-                    name="OpenAI",
-                    url="https://github.com/openai/whisper",
+        attribution = Attribution(name="agent-cli", url="https://github.com/basnijholt/agent-cli")
+        # Transcription always routes to the default model, not the advertised name.
+        models = []
+        if self._registry.default_model in self._registry.models:
+            config = self._registry.get_manager().config
+            languages = None
+            if config.backend_type == "transformers":
+                languages = await asyncio.to_thread(
+                    get_checkpoint_languages, config.model_name, config.cache_dir
+                )
+            models.append(
+                AsrModel(
+                    name=config.model_name,
+                    description=config.model_name,
+                    attribution=attribution,
+                    installed=True,
+                    languages=WHISPER_LANGUAGE_CODES if languages is None else languages,
+                    version="1.0",
                 ),
-                installed=True,
-                languages=WHISPER_LANGUAGE_CODES,
-                version="1.0",
             )
-            for status in self._registry.list_status()
-        ]
 
         await self.write_event(
             Info(
@@ -170,10 +180,7 @@ class WyomingWhisperHandler(AsyncEventHandler):
                     AsrProgram(
                         name="agent-cli-whisper",
                         description="Agent CLI Whisper ASR Server with TTL-based model unloading",
-                        attribution=Attribution(
-                            name="agent-cli",
-                            url="https://github.com/basnijholt/agent-cli",
-                        ),
+                        attribution=attribution,
                         installed=True,
                         version="1.0",
                         models=models,
