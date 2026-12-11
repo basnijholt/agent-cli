@@ -233,6 +233,49 @@ class TestResolveExtrasForInstall:
 class TestCheckAndInstallExtras:
     """Test the _check_and_install_extras function."""
 
+    @pytest.mark.usefixtures("check_real_extras")
+    @pytest.mark.parametrize("auto_install", [True, False])
+    @pytest.mark.parametrize(
+        ("package", "old_version"),
+        [("transformers", "5.16.1"), ("torch", "2.5.1"), ("jinja2", "3.1.5")],
+    )
+    def test_whisper_transformers_detects_stale_install(
+        self, auto_install: bool, package: str, old_version: str
+    ) -> None:
+        """Old but importable dependencies must trigger repair or an install hint."""
+        installed = {
+            "transformers": "5.27.0",
+            "torch": "2.6.0+cu124",
+            "jinja2": "3.1.6",
+            "librosa": "0.10.0",
+        }
+        compatible = installed[package]
+        installed[package] = old_version
+
+        def upgrade(_missing: list[str], _extras: list[str]) -> bool:
+            installed[package] = compatible
+            return True
+
+        with (
+            patch("agent_cli.core.deps.find_spec", return_value=object()),
+            patch("agent_cli.core.deps.installed_version", side_effect=installed.__getitem__),
+            patch("agent_cli.core.deps._get_auto_install_setting", return_value=auto_install),
+            patch("agent_cli.core.deps._is_uvx_cache", return_value=False),
+            patch("agent_cli.core.deps._try_auto_install", side_effect=upgrade) as mock_install,
+            patch("agent_cli.core.deps._maybe_reexec_after_install"),
+            patch("agent_cli.core.deps.print_error_message") as mock_error,
+        ):
+            result = _check_and_install_extras(("whisper-transformers",))
+
+        if auto_install:
+            assert not result
+            mock_install.assert_called_once_with(["whisper-transformers"], ["whisper-transformers"])
+            mock_error.assert_not_called()
+        else:
+            assert result == ["whisper-transformers"]
+            mock_install.assert_not_called()
+            assert "agent-cli install-extras whisper-transformers" in mock_error.call_args.args[0]
+
     def test_returns_empty_when_all_installed(self) -> None:
         """Should return empty list when all extras are already installed."""
         with patch("agent_cli.core.deps._check_extra_installed", return_value=True):

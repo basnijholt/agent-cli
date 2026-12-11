@@ -10,6 +10,8 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from importlib.metadata import PackageNotFoundError
+from importlib.metadata import version as installed_version
 from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
@@ -91,6 +93,31 @@ EXTRAS: dict[str, tuple[str, list[str]]] = {
 }
 
 
+# Keep in sync with the published whisper-transformers extra.
+_WHISPER_TRANSFORMERS_MIN_VERSIONS = {
+    "jinja2": "3.1.6",
+    "librosa": "0.10.0",
+    "torch": "2.6",
+    "transformers": "5.27.0",
+}
+
+
+def _check_whisper_transformers_versions() -> bool:
+    """Detect stale backend dependencies without importing the inference stack."""
+    try:
+        from packaging.version import InvalidVersion, Version  # noqa: PLC0415
+    except ImportError:
+        return False
+
+    try:
+        return all(
+            Version(installed_version(package)) >= Version(minimum)
+            for package, minimum in _WHISPER_TRANSFORMERS_MIN_VERSIONS.items()
+        )
+    except (PackageNotFoundError, InvalidVersion):
+        return False
+
+
 def _check_package_installed(pkg: str) -> bool:
     """Check if a single package is installed."""
     top_module = pkg.split(".", maxsplit=1)[0]
@@ -101,7 +128,7 @@ def _check_package_installed(pkg: str) -> bool:
 
 
 def _check_extra_installed(extra: str) -> bool:
-    """Check if packages for an extra are installed using find_spec (no actual import).
+    """Check if an extra is ready to use without importing its modules.
 
     Supports `|` syntax for alternatives: "piper|kokoro" means ANY of these extras.
     For regular extras, ALL packages must be installed.
@@ -114,8 +141,9 @@ def _check_extra_installed(extra: str) -> bool:
         return False  # Unknown extra, trigger install attempt to surface error
     _, packages = EXTRAS[extra]
 
-    # All packages must be installed
-    return all(_check_package_installed(pkg) for pkg in packages)
+    if not all(_check_package_installed(pkg) for pkg in packages):
+        return False
+    return extra != "whisper-transformers" or _check_whisper_transformers_versions()
 
 
 # -- Formatting (for error messages) --

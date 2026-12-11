@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, Any, cast
 from unittest.mock import Mock, patch
 
 import pytest
-from jinja2 import TemplateError
 
 if TYPE_CHECKING:
     from concurrent.futures import ProcessPoolExecutor
@@ -22,6 +21,10 @@ if TYPE_CHECKING:
 from agent_cli.server.whisper.backends import audio as audio_preparation
 from agent_cli.server.whisper.backends import transformers as backend
 from agent_cli.server.whisper.backends.base import BackendConfig, InvalidAudioError
+
+
+class _FakeTemplateError(Exception):
+    """Stand-in for Jinja2's TemplateError without needing the inference extra."""
 
 
 class _FakeLoadedModel:
@@ -395,6 +398,7 @@ def cohere_asr_v2(monkeypatch: pytest.MonkeyPatch) -> backend._SubprocessState:
         is_cohere_asr_v2=True,
     )
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+    monkeypatch.setitem(sys.modules, "jinja2", SimpleNamespace(TemplateError=_FakeTemplateError))
     monkeypatch.setattr(backend, "_state", state)
     return state
 
@@ -481,7 +485,7 @@ def test_transcribe_cohere_asr_v2_reports_unsupported_request(
     """Report either the translation restriction or the processor's language error."""
     apply_request = cohere_asr_v2.processor.apply_transcription_request
     language_error = "Unsupported language 'xx'; supported languages: en, ja."
-    apply_request.side_effect = TemplateError(language_error)
+    apply_request.side_effect = _FakeTemplateError(language_error)
     expected = (
         language_error
         if task == "transcribe"

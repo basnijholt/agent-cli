@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import tomllib
 import typing
+from pathlib import Path
 
+from agent_cli.core.deps import _WHISPER_TRANSFORMERS_MIN_VERSIONS, available_extras
 from agent_cli.core.deps import EXTRAS as EXTRAS_META
-from agent_cli.core.deps import available_extras
 from agent_cli.install.extras import EXTRAS, install_extras
 
 
@@ -41,6 +43,17 @@ def test_extras_metadata_structure() -> None:
 def test_whisper_transformers_checks_qwen_audio_dependency() -> None:
     """The extra detector must catch an incomplete Qwen3-ASR installation."""
     assert "librosa" in EXTRAS_META["whisper-transformers"][1]
+
+
+def test_whisper_transformers_runtime_floors_match_published_extra() -> None:
+    """Keep runtime readiness and the package installer on the same version floors."""
+    pyproject = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    requirements = project["optional-dependencies"]["whisper-transformers"]
+    floors = {req for req in requirements if ">=" in req}
+    assert floors == {
+        f"{package}>={minimum}" for package, minimum in _WHISPER_TRANSFORMERS_MIN_VERSIONS.items()
+    }
 
 
 def test_install_extras_dict_derives_from_metadata() -> None:

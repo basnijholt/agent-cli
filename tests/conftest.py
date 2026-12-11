@@ -14,6 +14,8 @@ from rich.console import Console
 
 from agent_cli.core import deps, utils
 
+_REAL_CHECK_EXTRA_INSTALLED = deps._check_extra_installed
+
 
 def _mock__check_extra_installed(extra: str) -> bool:  # noqa: ARG001
     """Always return True for tests - all extras assumed available."""
@@ -40,6 +42,12 @@ def pytest_configure() -> None:
     # Mock _check_extra_installed to always return True for tests
     # This allows tests to exercise command logic without needing all extras
     deps._check_extra_installed = _mock__check_extra_installed
+
+
+@pytest.fixture
+def check_real_extras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Use the real readiness check in dependency-checking tests."""
+    monkeypatch.setattr(deps, "_check_extra_installed", _REAL_CHECK_EXTRA_INSTALLED)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
