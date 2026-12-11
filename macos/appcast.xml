@@ -5,6 +5,27 @@
         <link>https://github.com/basnijholt/agent-cli</link>
         <description>Signed Agent CLI macOS app updates.</description>
         <item>
+            <title>0.113.0</title>
+            <pubDate>Fri, 11 Dec 2026 03:32:13 +0000</pubDate>
+            <link>https://github.com/basnijholt/agent-cli</link>
+            <sparkle:version>222</sparkle:version>
+            <sparkle:shortVersionString>0.113.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Features
+
+- **ASR server: native Cohere Transcribe 2.0 support.** Adds native HuggingFace `transformers` support for `CohereLabs/cohere-transcribe-2.0` and `CohereLabs/cohere-transcribe-2.0-nano` (`cohere_asr_v2`) without `trust_remote_code`, including chunked long-audio decoding, automatic language detection, bf16 on CUDA, offline Wyoming model/language discovery, and clear Wyoming/HTTP error reporting for unsupported requests or older `transformers` installs (`whisper-transformers` now requires `transformers>=5.27.0`, `torch>=2.6`, and `jinja2>=3.1.6`). (#691)
+
+## Maintenance
+
+- Fix `markdown-code-runner` CI workflow to use a minor Python 3.13 pin. (#692)
+- Update GitHub Actions dependencies. (#677, #678, #679, #680, #681, #682, #683, #684)
+
+**Full changelog:** https://github.com/basnijholt/agent-cli/compare/v0.112.0...v0.113.0
+]]></description>
+            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.113.0/AgentCLI.zip" length="17254729" type="application/octet-stream" sparkle:edSignature="PXzWGJ6JsO7c7jYJltoLg/MK94eJRBXDN4IsIJaQnpWIYnkUEHGXOhui5nYv6JX1Shs+qMrZ3tjS5TZKTqOVDA=="/>
+        </item>
+        <item>
             <title>0.112.0</title>
             <pubDate>Thu, 08 Oct 2026 17:58:42 +0000</pubDate>
             <link>https://github.com/basnijholt/agent-cli</link>
@@ -191,25 +212,6 @@ The helper is included in the signed macOS app at `Contents/Resources/uninstall.
 
 ]]></description>
             <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.108.3/AgentCLI.zip" length="19071039" type="application/octet-stream" sparkle:edSignature="Js/Rmv6borDKG7C4UyzsGBzi26mTAPTteb2xWfrw5c+KxOVJyIy9/OldZbkujKVMeMOrC1tse/r+aPj784sFDQ=="/>
-        </item>
-        <item>
-            <title>0.108.2</title>
-            <pubDate>Fri, 25 Sep 2026 02:27:22 +0000</pubDate>
-            <link>https://github.com/basnijholt/agent-cli</link>
-            <sparkle:version>212</sparkle:version>
-            <sparkle:shortVersionString>0.108.2</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[## macOS installed-CLI fix
-
-When **Use my installed agent-cli** is enabled, the app now respects your existing speech-provider and server configuration without automatically starting a local voice service or warming a local speech model. This fixes unnecessary model loading and delays during startup and recording for users with a remote server or another provider.
-
-The app still checks that your installed CLI is available. Bundled-runtime voice setup keeps its existing behavior.
-
-**Full changelog:** https://github.com/basnijholt/agent-cli/compare/v0.108.1...v0.108.2
-
-]]></description>
-            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.108.2/AgentCLI.zip" length="19069951" type="application/octet-stream" sparkle:edSignature="fpXnyQu3IM91gCUYL06EN8oYpG4aG60mDrLJeUlvUSjttJGKY7fw13QawlwA9xa1+5YAADmFlWvkOOwK9K0+Ag=="/>
         </item>
     </channel>
 </rss>
