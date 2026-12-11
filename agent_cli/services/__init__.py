@@ -79,10 +79,12 @@ _GEMINI_TRANSCRIPTION_PROMPT = (
 )
 
 
-def _get_gemini_client(api_key: str) -> Any:
+def _get_gemini_client(api_key: str, *, api_version: str | None = None) -> Any:
     """Create a Gemini client lazily to avoid importing the SDK at module import time."""
     from google import genai  # noqa: PLC0415
 
+    if api_version is not None:
+        return genai.Client(api_key=api_key, http_options={"api_version": api_version})
     return genai.Client(api_key=api_key)
 
 
@@ -318,7 +320,7 @@ async def synthesize_speech_gemini(
 ) -> bytes:
     """Synthesize speech using Gemini's native TTS.
 
-    Returns WAV audio data (converted from Gemini's raw PCM output).
+    Returns WAV audio data, wrapping raw PCM if necessary.
     """
     if not gemini_tts_cfg.gemini_api_key:
         msg = "Gemini API key is not set."
@@ -330,11 +332,15 @@ async def synthesize_speech_gemini(
         gemini_tts_cfg.tts_gemini_voice,
     )
 
-    client = _get_gemini_client(gemini_tts_cfg.gemini_api_key)
+    model = gemini_tts_cfg.tts_gemini_model
+    if model in {"gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"}:
+        client = _get_gemini_client(gemini_tts_cfg.gemini_api_key, api_version="v1beta")
+    else:
+        client = _get_gemini_client(gemini_tts_cfg.gemini_api_key)
     types = _gemini_types_module()
 
     response = await client.aio.models.generate_content(
-        model=gemini_tts_cfg.tts_gemini_model,
+        model=model,
         contents=text,
         config=types.GenerateContentConfig(
             response_modalities=["AUDIO"],
@@ -348,6 +354,8 @@ async def synthesize_speech_gemini(
         ),
     )
 
-    # Gemini returns raw PCM: 24kHz, 16-bit, mono
-    pcm_data = response.candidates[0].content.parts[0].inline_data.data
-    return pcm_to_wav(pcm_data, sample_rate=24000)
+    audio_data = response.candidates[0].content.parts[0].inline_data.data
+    # Gemini 3.8 returns WAV by default; older models return 24 kHz, 16-bit mono PCM.
+    if _is_wav_file(audio_data):
+        return audio_data
+    return pcm_to_wav(audio_data, sample_rate=24000)
