@@ -27,11 +27,10 @@ cffi==2.0.0
     #   cryptography
 charset-normalizer==3.4.7
     # via requests
-click==8.4.1
+click==8.5.1
     # via ddgs
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   click
     #   tqdm
     #   typer
 cryptography==48.0.0

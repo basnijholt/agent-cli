@@ -46,7 +46,10 @@ _MODEL_MAP: dict[str, str] = {
     "distil-small.en": "distil-whisper/distil-small.en",
 }
 
-_REMOTE_CODE_MODEL_PREFIXES = ("CohereLabs/cohere-transcribe",)
+_REMOTE_CODE_MODEL_PREFIXES = (
+    "CohereLabs/cohere-transcribe-03-2026",
+    "CohereLabs/cohere-transcribe-arabic-07-2026",
+)
 
 
 class TranscriptionTruncatedError(RuntimeError):
@@ -99,6 +102,7 @@ class _SubprocessState:
     dtype: Any = None
     device: str | None = None
     is_cohere_asr: bool = False
+    is_cohere_asr_v2: bool = False
     is_qwen3_asr: bool = False
     has_transcribe_helper: bool = False
 
@@ -143,6 +147,7 @@ def _load_model_in_subprocess(
         trust_remote_code=allow_remote_code,
     )
     is_qwen3_asr = model_config.model_type == "qwen3_asr"
+    is_cohere_asr_v2 = model_config.model_type == "cohere_asr_v2"
     model_class = AutoModelForMultimodalLM if is_qwen3_asr else AutoModelForSpeechSeq2Seq
 
     _state.processor = AutoProcessor.from_pretrained(
@@ -151,6 +156,12 @@ def _load_model_in_subprocess(
         trust_remote_code=allow_remote_code,
     )
     dtype = torch.float16 if device != "cpu" else torch.float32
+    if (
+        is_cohere_asr_v2
+        and device.startswith("cuda")
+        and getattr(torch.cuda, "is_bf16_supported", lambda: False)()
+    ):
+        dtype = torch.bfloat16
     _state.model = model_class.from_pretrained(
         model_name,
         config=model_config,
@@ -165,8 +176,15 @@ def _load_model_in_subprocess(
     _state.dtype = dtype
     _state.device = device
     _state.is_cohere_asr = requires_remote_code(model_name)
+    _state.is_cohere_asr_v2 = is_cohere_asr_v2
     _state.is_qwen3_asr = is_qwen3_asr
     _state.has_transcribe_helper = hasattr(_state.model, "transcribe")
+
+    if is_cohere_asr_v2:
+        generation_config = getattr(_state.model, "generation_config", None)
+        if generation_config is not None:
+            # The checkpoint sets max_length, but the server supplies max_new_tokens instead.
+            generation_config.max_length = None
 
     return device
 
@@ -191,7 +209,7 @@ def _read_wav_duration(wav_path: str) -> float:
 
 
 def _load_qwen_audio(wav_path: str) -> Any:
-    """Decode and resample audio for Qwen3-ASR."""
+    """Decode and resample audio to 16 kHz mono for native ASR processors."""
     import librosa  # noqa: PLC0415
 
     audio_array, _ = librosa.load(wav_path, sr=16000, mono=True)
@@ -226,20 +244,22 @@ def _move_inputs_to_device(inputs: Any) -> Any:
     return {k: v.to(_state.device) if hasattr(v, "to") else v for k, v in inputs.items()}
 
 
+def _generation_eos_token_ids() -> set[int]:
+    """Return the loaded model's configured end-of-sequence token IDs."""
+    generation_config = getattr(_state.model, "generation_config", None)
+    eos_token_ids = getattr(generation_config, "eos_token_id", None)
+    if isinstance(eos_token_ids, int):
+        return {eos_token_ids}
+    return set(eos_token_ids) if eos_token_ids is not None else set()
+
+
 def _qwen_generation_was_truncated(generated_ids: Any, max_new_tokens: int) -> bool:
     """Return whether Qwen exhausted its token budget without emitting EOS."""
     if generated_ids.shape[1] < max_new_tokens:
         return False
 
-    generation_config = getattr(_state.model, "generation_config", None)
-    eos_token_ids = getattr(generation_config, "eos_token_id", None)
-    if eos_token_ids is None:
-        return True
-    if isinstance(eos_token_ids, int):
-        eos_token_ids = [eos_token_ids]
-
-    last_token_id = generated_ids[:, -1:].tolist()[0][0]
-    return last_token_id not in eos_token_ids
+    eos_token_ids = _generation_eos_token_ids()
+    return not eos_token_ids or generated_ids[:, -1:].tolist()[0][0] not in eos_token_ids
 
 
 def _transcribe_cohere_asr(
@@ -287,6 +307,67 @@ def _transcribe_cohere_asr(
         text=text,
         language=effective_language,
         language_probability=1.0,
+        duration=duration,
+    )
+
+
+def _transcribe_cohere_asr_v2(
+    *,
+    audio_array: Any,
+    effective_language: str | None,
+    task: str,
+    duration: float,
+    max_new_tokens: int,
+) -> dict[str, Any]:
+    """Transcribe with Cohere Transcribe 2.0's native transformers interface."""
+    if task != "transcribe":
+        msg = "Translation is not supported by Cohere Transcribe 2.0."
+        raise UnsupportedRequestError(msg)
+
+    import torch  # noqa: PLC0415
+    from jinja2 import TemplateError  # noqa: PLC0415
+
+    normalized_language = (effective_language or "").strip().lower() or None
+    try:
+        inputs = _state.processor.apply_transcription_request(
+            audio=audio_array,
+            language=normalized_language,
+        )
+    except TemplateError as exc:
+        raise UnsupportedRequestError(str(exc)) from exc
+
+    audio_chunk_index = inputs.pop("audio_chunk_index", None)
+    inputs = _move_inputs_to_device(inputs)
+    prompt_len = inputs["decoder_input_ids"].shape[1] if "decoder_input_ids" in inputs else 0
+    with torch.inference_mode():
+        output_ids = _state.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+
+    generated_ids = output_ids[:, prompt_len:]
+    if generated_ids.shape[1] >= max_new_tokens:
+        eos_token_ids = _generation_eos_token_ids()
+        # Finished chunks can have padding after EOS; every chunk must have ended.
+        if not eos_token_ids or any(
+            eos_token_ids.isdisjoint(row) for row in generated_ids.tolist()
+        ):
+            msg = (
+                "Cohere Transcribe 2.0 transcription reached "
+                f"max_new_tokens={max_new_tokens} before completion. "
+                "Restart the server with a higher --max-new-tokens value "
+                "or split the audio into shorter chunks."
+            )
+            raise TranscriptionTruncatedError(msg)
+
+    # The decoder prompt tells the processor how to rejoin chunks for each language.
+    text = _state.processor.decode(
+        output_ids, skip_special_tokens=True, audio_chunk_index=audio_chunk_index
+    )
+    if isinstance(text, list):
+        text = text[0] if text else ""
+
+    return _make_result(
+        text=text,
+        language=normalized_language or "unknown",
+        language_probability=1.0 if normalized_language else 0.0,
         duration=duration,
     )
 
@@ -446,6 +527,15 @@ def _transcribe_with_loaded_model(kwargs: dict[str, Any]) -> dict[str, Any]:
             effective_language=effective_language,
             task=task,
             initial_prompt=kwargs.get("initial_prompt"),
+            duration=_read_wav_duration(wav_path),
+            max_new_tokens=kwargs.get("max_new_tokens", 4096),
+        )
+
+    if _state.is_cohere_asr_v2:
+        return _transcribe_cohere_asr_v2(
+            audio_array=_load_qwen_audio(wav_path),
+            effective_language=effective_language,
+            task=task,
             duration=_read_wav_duration(wav_path),
             max_new_tokens=kwargs.get("max_new_tokens", 4096),
         )

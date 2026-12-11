@@ -13,6 +13,7 @@ import typer
 from fastapi.testclient import TestClient
 
 from agent_cli.server.cli import (
+    _check_transformers_audio_model_deps,
     _check_whisper_deps,
     _client_host_for_usage,
     _has,
@@ -535,14 +536,38 @@ class TestTranscriptionResult:
 class TestTransformersBackendHelpers:
     """Tests for lightweight transformers backend helpers."""
 
-    def test_known_remote_code_model_requires_remote_code(self) -> None:
-        """Test known Cohere ASR models are recognized as remote-code models."""
+    @pytest.mark.parametrize(
+        ("model_name", "expected"),
+        [
+            ("CohereLabs/cohere-transcribe-03-2026", True),
+            ("CohereLabs/cohere-transcribe-arabic-07-2026", True),
+            ("CohereLabs/cohere-transcribe-2.0", False),
+            ("CohereLabs/cohere-transcribe-2.0-nano", False),
+            ("large-v3", False),
+        ],
+    )
+    def test_model_requires_remote_code(self, model_name: str, expected: bool) -> None:
+        """Only legacy Cohere Transcribe checkpoints need automatic remote-code trust."""
         from agent_cli.server.whisper.backends.transformers import (  # noqa: PLC0415
             requires_remote_code,
         )
 
-        assert requires_remote_code("CohereLabs/cohere-transcribe-03-2026") is True
-        assert requires_remote_code("large-v3") is False
+        assert requires_remote_code(model_name) is expected
+
+    def test_only_legacy_cohere_models_require_extra_dependencies(self) -> None:
+        """Cohere Transcribe 2.0 runs without the remote-code tokenizer dependencies."""
+        with (
+            patch("agent_cli.server.cli._has", side_effect={"librosa", "soundfile"}.__contains__),
+            patch("agent_cli.server.cli.err_console.print") as mock_print,
+        ):
+            _check_transformers_audio_model_deps(["CohereLabs/cohere-transcribe-2.0"])
+            mock_print.assert_not_called()
+
+            with pytest.raises(typer.Exit) as exc_info:
+                _check_transformers_audio_model_deps(["CohereLabs/cohere-transcribe-03-2026"])
+            assert exc_info.value.exit_code == 1
+            assert "Remote-code Cohere Transcribe" in mock_print.call_args.args[0]
+            assert "sentencepiece, protobuf" in mock_print.call_args.args[0]
 
 
 def _create_test_wav() -> bytes:

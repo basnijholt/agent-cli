@@ -11,9 +11,10 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
+from jinja2 import TemplateError
 
 if TYPE_CHECKING:
     from concurrent.futures import ProcessPoolExecutor
@@ -26,11 +27,30 @@ from agent_cli.server.whisper.backends.base import BackendConfig, InvalidAudioEr
 class _FakeLoadedModel:
     """Minimal model double for exercising backend model selection."""
 
+    def __init__(self) -> None:
+        self.generation_config = SimpleNamespace(max_length=512)
+
     def to(self, device: str) -> None:
         self.device = device
 
     def eval(self) -> None:
         self.is_eval = True
+
+
+class _FakeTensor:
+    def __init__(self, values: list[list[float | int]]) -> None:
+        self.values = values
+        self.shape = (len(values), len(values[0]))
+
+    def to(self, *_args: object, **_kwargs: object) -> _FakeTensor:
+        return self
+
+    def __getitem__(self, key: tuple[slice, slice]) -> _FakeTensor:
+        rows, columns = key
+        return _FakeTensor([row[columns] for row in self.values[rows]])
+
+    def tolist(self) -> list[list[float | int]]:
+        return self.values
 
 
 def test_download_model_resolves_alias(
@@ -133,10 +153,14 @@ def test_load_qwen3_asr_uses_multimodal_model(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.parametrize(
-    ("model_name", "model_type", "expects_remote_code"),
+    ("model_name", "model_type", "expects_remote_code", "device", "bf16_supported", "dtype"),
     [
-        ("openai/whisper-tiny", "whisper", False),
-        ("CohereLabs/cohere-transcribe-03-2026", "cohere_asr", True),
+        ("openai/whisper-tiny", "whisper", False, "auto", None, "float32"),
+        ("CohereLabs/cohere-transcribe-03-2026", "cohere_asr", True, "auto", None, "float32"),
+        ("CohereLabs/cohere-transcribe-2.0", "cohere_asr_v2", False, "cuda:0", True, "bfloat16"),
+        ("CohereLabs/cohere-transcribe-2.0", "cohere_asr_v2", False, "cuda", False, "float16"),
+        ("CohereLabs/cohere-transcribe-2.0-nano", "cohere_asr_v2", False, "mps", None, "float16"),
+        ("CohereLabs/cohere-transcribe-2.0-nano", "cohere_asr_v2", False, "cpu", None, "float32"),
     ],
 )
 def test_load_non_qwen_models_preserves_speech_seq2seq_path(
@@ -144,8 +168,11 @@ def test_load_non_qwen_models_preserves_speech_seq2seq_path(
     model_name: str,
     model_type: str,
     expects_remote_code: bool,
+    device: str,
+    bf16_supported: bool | None,
+    dtype: str,
 ) -> None:
-    """Transformers 5 loading must preserve standard Whisper and Cohere models."""
+    """Load Whisper and both Cohere generations through the speech-seq2seq auto class."""
     config = SimpleNamespace(model_type=model_type)
     config_kwargs_seen: dict[str, object] = {}
     model_kwargs_seen: dict[str, object] = {}
@@ -159,8 +186,9 @@ def test_load_non_qwen_models_preserves_speech_seq2seq_path(
 
     class AutoProcessor:
         @staticmethod
-        def from_pretrained(name: str, **_kwargs: object) -> object:
+        def from_pretrained(name: str, **kwargs: object) -> object:
             assert name == model_name
+            assert kwargs["trust_remote_code"] is expects_remote_code
             return object()
 
     class AutoModelForSpeechSeq2Seq:
@@ -181,6 +209,9 @@ def test_load_non_qwen_models_preserves_speech_seq2seq_path(
         float16="float16",
         float32="float32",
     )
+    if bf16_supported is not None:
+        fake_torch.cuda.is_bf16_supported = lambda: bf16_supported
+        fake_torch.bfloat16 = "bfloat16"
     monkeypatch.setitem(sys.modules, "torch", fake_torch)
     monkeypatch.setitem(
         sys.modules,
@@ -195,14 +226,17 @@ def test_load_non_qwen_models_preserves_speech_seq2seq_path(
     monkeypatch.setattr(backend, "_state", backend._SubprocessState())
     monkeypatch.setattr(backend, "set_process_title", lambda _title: None)
 
-    backend._load_model_in_subprocess(model_name, "auto", None, False)
+    backend._load_model_in_subprocess(model_name, device, None, False)
 
     assert config_kwargs_seen["trust_remote_code"] is expects_remote_code
     assert model_kwargs_seen["config"] is config
-    assert model_kwargs_seen["dtype"] == "float32"
+    assert model_kwargs_seen["dtype"] == backend._state.dtype == dtype
     assert model_kwargs_seen["trust_remote_code"] is expects_remote_code
     assert backend._state.is_cohere_asr is expects_remote_code
     assert backend._state.is_qwen3_asr is False
+    is_cohere_asr_v2 = model_type == "cohere_asr_v2"
+    assert backend._state.is_cohere_asr_v2 is is_cohere_asr_v2
+    assert backend._state.model.generation_config.max_length == (None if is_cohere_asr_v2 else 512)
 
 
 def test_transcribe_qwen3_asr_returns_parsed_transcription(
@@ -211,21 +245,6 @@ def test_transcribe_qwen3_asr_returns_parsed_transcription(
     """Qwen3-ASR should receive request hints and return its parsed output."""
     audio_input = object()
 
-    class Tensor:
-        def __init__(self, values: list[list[float | int]]) -> None:
-            self.values = values
-            self.shape = (len(values), len(values[0]))
-
-        def to(self, *_args: object, **_kwargs: object) -> Tensor:
-            return self
-
-        def __getitem__(self, key: tuple[slice, slice]) -> Tensor:
-            rows, columns = key
-            return Tensor([row[columns] for row in self.values[rows]])
-
-        def tolist(self) -> list[list[float | int]]:
-            return self.values
-
     class Processor:
         def apply_transcription_request(
             self,
@@ -233,17 +252,17 @@ def test_transcribe_qwen3_asr_returns_parsed_transcription(
             audio: object,
             language: str | None,
             prompt: str | None,
-        ) -> dict[str, Tensor]:
+        ) -> dict[str, _FakeTensor]:
             if audio is not audio_input or language != "en" or prompt != "Vocabulary: Agent CLI":
-                return {"input_ids": Tensor([[99]])}
+                return {"input_ids": _FakeTensor([[99]])}
             return {
-                "input_ids": Tensor([[1, 2, 3]]),
-                "input_features": Tensor([[0.25]]),
+                "input_ids": _FakeTensor([[1, 2, 3]]),
+                "input_features": _FakeTensor([[0.25]]),
             }
 
         def decode(
             self,
-            generated_ids: Tensor,
+            generated_ids: _FakeTensor,
             *,
             return_format: str,
         ) -> list[dict[str, str]]:
@@ -254,9 +273,9 @@ def test_transcribe_qwen3_asr_returns_parsed_transcription(
     class Model:
         generation_config = SimpleNamespace(eos_token_id=[42, 99])
 
-        def generate(self, **inputs: Tensor | int | bool) -> Tensor:
+        def generate(self, **inputs: _FakeTensor | int | bool) -> _FakeTensor:
             assert inputs["max_new_tokens"] == 2
-            return Tensor([[1, 2, 3, 41, 42]])
+            return _FakeTensor([[1, 2, 3, 41, 42]])
 
     monkeypatch.setitem(
         sys.modules,
@@ -299,31 +318,16 @@ def test_transcribe_qwen3_asr_rejects_truncated_generation(
 ) -> None:
     """Qwen3-ASR must not return partial text when generation exhausts its limit."""
 
-    class Tensor:
-        def __init__(self, values: list[list[int]]) -> None:
-            self.values = values
-            self.shape = (len(values), len(values[0]))
-
-        def to(self, *_args: object, **_kwargs: object) -> Tensor:
-            return self
-
-        def __getitem__(self, key: tuple[slice, slice]) -> Tensor:
-            rows, columns = key
-            return Tensor([row[columns] for row in self.values[rows]])
-
-        def tolist(self) -> list[list[int]]:
-            return self.values
-
     class Processor:
-        def apply_transcription_request(self, **_kwargs: object) -> dict[str, Tensor]:
-            return {"input_ids": Tensor([[1, 2, 3]])}
+        def apply_transcription_request(self, **_kwargs: object) -> dict[str, _FakeTensor]:
+            return {"input_ids": _FakeTensor([[1, 2, 3]])}
 
         def decode(self, *_args: object, **_kwargs: object) -> list[dict[str, str]]:
             raise AssertionError
 
     class Model:
-        def generate(self, **_kwargs: object) -> Tensor:
-            return Tensor([[1, 2, 3, 41, 42]])
+        def generate(self, **_kwargs: object) -> _FakeTensor:
+            return _FakeTensor([[1, 2, 3, 41, 42]])
 
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
     monkeypatch.setattr(
@@ -380,11 +384,131 @@ def test_transcribe_qwen3_asr_rejects_translation(
         )
 
 
-def test_transcribe_dispatches_qwen3_asr_to_native_adapter(
+@pytest.fixture
+def cohere_asr_v2(monkeypatch: pytest.MonkeyPatch) -> backend._SubprocessState:
+    """Prepare the native adapter with doubles for the processor and model."""
+    state = backend._SubprocessState(
+        model=Mock(generation_config=SimpleNamespace(eos_token_id=[8, 9])),
+        processor=Mock(),
+        dtype="float32",
+        device="cpu",
+        is_cohere_asr_v2=True,
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(inference_mode=nullcontext))
+    monkeypatch.setattr(backend, "_state", state)
+    return state
+
+
+@pytest.mark.parametrize(("language", "normalized"), [(None, None), ("  ", None), (" JA ", "ja")])
+def test_transcribe_cohere_asr_v2_reassembles_chunks(
+    cohere_asr_v2: backend._SubprocessState,
+    language: str | None,
+    normalized: str | None,
+) -> None:
+    """A chunk padded after EOS is complete; decoding still needs its decoder prompt."""
+    model, processor = cohere_asr_v2.model, cohere_asr_v2.processor
+    audio = object()
+    chunk_index = [(0, 0), (0, 1)]
+    decoder_input_ids = _FakeTensor([[1, 2], [1, 2]])
+    input_features = _FakeTensor([[0.5], [0.25]])
+    processor.apply_transcription_request.return_value = {
+        "decoder_input_ids": decoder_input_ids,
+        "input_features": input_features,
+        "audio_chunk_index": chunk_index,
+    }
+    output_ids = _FakeTensor([[1, 2, 9, 0, 0], [1, 2, 3, 4, 8]])
+    model.generate.return_value = output_ids
+    processor.decode.return_value = [" Agent CLI "]
+
+    result = backend._transcribe_cohere_asr_v2(
+        audio_array=audio,
+        effective_language=language,
+        task="transcribe",
+        duration=40.0,
+        max_new_tokens=3,
+    )
+
+    processor.apply_transcription_request.assert_called_once_with(audio=audio, language=normalized)
+    model.generate.assert_called_once_with(
+        decoder_input_ids=decoder_input_ids,
+        input_features=input_features,
+        max_new_tokens=3,
+        do_sample=False,
+    )
+    processor.decode.assert_called_once_with(
+        output_ids, skip_special_tokens=True, audio_chunk_index=chunk_index
+    )
+    assert result == {
+        "text": "Agent CLI",
+        "language": normalized or "unknown",
+        "language_probability": 1.0 if normalized else 0.0,
+        "duration": 40.0,
+        "segments": [],
+        "supports_segments": False,
+    }
+
+
+@pytest.mark.parametrize(("eos_token_id", "last_token"), [(9, 5), ([8, 9], 5), (None, 8)])
+def test_transcribe_cohere_asr_v2_rejects_unfinished_chunk(
+    cohere_asr_v2: backend._SubprocessState,
+    eos_token_id: int | list[int] | None,
+    last_token: int,
+) -> None:
+    """EOS in another chunk or in the prompt cannot mark an unfinished chunk complete."""
+    model, processor = cohere_asr_v2.model, cohere_asr_v2.processor
+    model.generation_config.eos_token_id = eos_token_id
+    processor.apply_transcription_request.return_value = {
+        "decoder_input_ids": _FakeTensor([[1, 9], [1, 9]]),
+    }
+    model.generate.return_value = _FakeTensor([[1, 9, 9, 0, 0], [1, 9, 3, 4, last_token]])
+
+    with pytest.raises(backend.TranscriptionTruncatedError, match="max_new_tokens=3"):
+        backend._transcribe_cohere_asr_v2(
+            audio_array=object(),
+            effective_language=None,
+            task="transcribe",
+            duration=40.0,
+            max_new_tokens=3,
+        )
+    processor.decode.assert_not_called()
+
+
+@pytest.mark.parametrize("task", ["translate", "transcribe"])
+def test_transcribe_cohere_asr_v2_reports_unsupported_request(
+    cohere_asr_v2: backend._SubprocessState,
+    task: str,
+) -> None:
+    """Report either the translation restriction or the processor's language error."""
+    apply_request = cohere_asr_v2.processor.apply_transcription_request
+    language_error = "Unsupported language 'xx'; supported languages: en, ja."
+    apply_request.side_effect = TemplateError(language_error)
+    expected = (
+        language_error
+        if task == "transcribe"
+        else "Translation is not supported by Cohere Transcribe 2.0."
+    )
+
+    with pytest.raises(backend.UnsupportedRequestError) as exc_info:
+        backend._transcribe_cohere_asr_v2(
+            audio_array=object(),
+            effective_language="xx",
+            task=task,
+            duration=1.0,
+            max_new_tokens=4096,
+        )
+    assert str(exc_info.value) == expected
+    if task == "translate":
+        apply_request.assert_not_called()
+    cohere_asr_v2.model.generate.assert_not_called()
+
+
+@pytest.mark.parametrize("adapter", ["qwen3_asr", "cohere_asr_v2"])
+def test_transcribe_dispatches_to_native_adapter(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    adapter: str,
 ) -> None:
-    """Qwen3-ASR should normalize non-16-bit WAVs before native processing."""
+    """Native processors should get 16 kHz mono audio even for non-16-bit WAVs."""
     wav_path = tmp_path / "24-bit.wav"
     with wave.open(str(wav_path), "wb") as wav_file:
         wav_file.setnchannels(1)
@@ -392,43 +516,15 @@ def test_transcribe_dispatches_qwen3_asr_to_native_adapter(
         wav_file.setframerate(2)
         wav_file.writeframes(b"\x00\x00\x00")
 
-    expected = {
-        "text": "native Qwen path",
-        "language": "English",
-        "language_probability": 0.0,
-        "duration": 0.5,
-        "segments": [],
-        "supports_segments": False,
-    }
-    qwen_audio = object()
-    monkeypatch.setattr(
-        backend,
-        "_state",
-        backend._SubprocessState(model=object(), processor=object(), is_qwen3_asr=True),
-    )
-    monkeypatch.setitem(
-        sys.modules,
-        "librosa",
-        SimpleNamespace(
-            load=lambda path, **kwargs: (
-                qwen_audio
-                if path == str(wav_path) and kwargs == {"sr": 16000, "mono": True}
-                else object(),
-                16000,
-            ),
-        ),
-    )
-
-    def transcribe_qwen3_asr(**kwargs: object) -> dict[str, object]:
-        if (
-            kwargs["audio_array"] is not qwen_audio
-            or kwargs["duration"] != 0.5
-            or kwargs["max_new_tokens"] != 2048
-        ):
-            return {**expected, "text": "wrong Qwen input"}
-        return expected
-
-    monkeypatch.setattr(backend, "_transcribe_qwen3_asr", transcribe_qwen3_asr)
+    state = backend._SubprocessState(model=object(), processor=object())
+    setattr(state, f"is_{adapter}", True)
+    monkeypatch.setattr(backend, "_state", state)
+    monkeypatch.setattr(backend, "_read_wav_audio", Mock(side_effect=AssertionError))
+    audio = object()
+    load = Mock(return_value=(audio, 16000))
+    monkeypatch.setitem(sys.modules, "librosa", SimpleNamespace(load=load))
+    transcribe = Mock(return_value={"text": "native ASR"})
+    monkeypatch.setattr(backend, f"_transcribe_{adapter}", transcribe)
 
     result = backend._transcribe_in_subprocess(
         {
@@ -439,7 +535,16 @@ def test_transcribe_dispatches_qwen3_asr_to_native_adapter(
         },
     )
 
-    assert result == expected
+    load.assert_called_once_with(str(wav_path), sr=16000, mono=True)
+    transcribe.assert_called_once_with(
+        audio_array=audio,
+        effective_language=None,
+        task="transcribe",
+        duration=0.5,
+        max_new_tokens=2048,
+        **({"initial_prompt": "Agent CLI"} if adapter == "qwen3_asr" else {}),
+    )
+    assert result == {"text": "native ASR"}
 
 
 @pytest.mark.parametrize("device", ["cuda", "cuda:0", "cpu", "mps"])

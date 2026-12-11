@@ -9,6 +9,7 @@ annotated-types==0.7.0
 anyio==4.13.0
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   watchfiles
 av==17.0.1
@@ -16,15 +17,17 @@ av==17.0.1
 certifi==2026.5.20
     # via
     #   httpcore
+    #   httpcore2
     #   httpx
+    #   httpx2
     #   sentry-sdk
-click==8.4.1
+click==8.5.1
     # via
+    #   huggingface-hub
     #   rich-toolkit
     #   uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   click
     #   tqdm
     #   typer
     #   uvicorn
@@ -63,11 +66,14 @@ fsspec==2024.12.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
-hf-xet==1.5.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
+httpcore2==2.2.0
+    # via httpx2
 httptools==0.8.0
     # via uvicorn
 httpx==0.28.1
@@ -75,8 +81,9 @@ httpx==0.28.1
     #   agent-cli
     #   fastapi
     #   fastapi-cloud-cli
-    #   huggingface-hub
-huggingface-hub==1.16.1
+httpx2==2.2.0
+    # via huggingface-hub
+huggingface-hub==2.7.0
     # via
     #   faster-whisper
     #   tokenizers
@@ -85,6 +92,7 @@ idna==3.17
     #   anyio
     #   email-validator
     #   httpx
+    #   httpx2
 jinja2==3.1.6
     # via fastapi
 markdown-it-py==4.2.0
@@ -163,7 +171,7 @@ shellingham==1.5.4
     # via typer
 starlette==1.2.0
     # via fastapi
-tokenizers==0.23.1
+tokenizers==0.23.3
     # via faster-whisper
 tqdm==4.67.3
     # via
@@ -174,7 +182,6 @@ typer==0.26.3
     #   agent-cli
     #   fastapi-cli
     #   fastapi-cloud-cli
-    #   huggingface-hub
 typing-extensions==4.15.0
     # via
     #   anyio
