@@ -302,7 +302,7 @@ pip install "agent-cli[whisper-transformers]"
 agent-cli server asr --backend transformers
 ```
 
-This uses HuggingFace's `transformers` library, which supports loading `.safetensors` models directly from the Hub. Qwen3-ASR requires `transformers>=5.13.0` and supports automatic language detection and transcription prompts.
+This uses HuggingFace's `transformers` library to load `.safetensors` models directly from the Hub. The `whisper-transformers` extra installs `transformers>=5.27.0`, which supports both Qwen3-ASR and Cohere Transcribe 2.0.
 
 ### Qwen3-ASR
 
@@ -332,7 +332,7 @@ agent-cli daemon install whisper -- \
 - Omit `language` and leave `--default-language` unset to let the model auto-detect the spoken language. Auto mode does not return the detected language code; the server reports `unknown`.
 - To choose a language explicitly, use one of the 14 supported codes: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`.
 - Audio longer than 35 seconds is automatically split into chunks and reassembled into one transcript.
-- Wyoming advertises the default checkpoint's languages from its processor metadata. When running offline, download the checkpoint first so Home Assistant can discover those languages.
+- Wyoming discovery does not contact Hugging Face. It uses local processor metadata when available and otherwise advertises the 14 languages above for these two checkpoints, even before download.
 - The server does not support translation, timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
 
 ### Cohere Transcribe 03-2026 (legacy)

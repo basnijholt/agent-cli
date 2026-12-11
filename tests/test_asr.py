@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import threading
 from contextlib import suppress
 from typing import TYPE_CHECKING
@@ -12,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from wyoming.asr import Transcribe, Transcript, TranscriptChunk
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
+from wyoming.error import Error
 
 from agent_cli import config
 from agent_cli.services import asr, transcribe_audio_gemini, transcribe_audio_openai
@@ -347,6 +349,21 @@ async def test_receive_text() -> None:
     assert result == "hello world"
     chunk_callback.assert_called_once_with("hello")
     final_callback.assert_called_once_with("hello world")
+
+
+@pytest.mark.asyncio
+async def test_receive_transcript_logs_server_error(caplog: pytest.LogCaptureFixture) -> None:
+    """A Wyoming error is terminal and should not be mistaken for a lost connection."""
+    client = AsyncMock()
+    client.read_event.side_effect = [Error(text="Unsupported language").event(), None]
+
+    assert await asr._receive_transcript(client, logging.getLogger(__name__)) == ""
+    assert (
+        __name__,
+        logging.ERROR,
+        "ASR server error: Unsupported language",
+    ) in caplog.record_tuples
+    assert "Connection to ASR server lost." not in caplog.text
 
 
 def test_create_transcriber():

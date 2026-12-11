@@ -53,6 +53,27 @@ _REMOTE_CODE_MODEL_PREFIXES = (
 )
 
 
+_COHERE_ASR_V2_DEFAULT_LANGUAGES: tuple[str, ...] = (
+    "ar",
+    "de",
+    "el",
+    "en",
+    "es",
+    "fr",
+    "it",
+    "ja",
+    "ko",
+    "nl",
+    "pl",
+    "pt",
+    "vi",
+    "zh",
+)
+_KNOWN_COHERE_ASR_V2_REPOS = frozenset(
+    {"coherelabs/cohere-transcribe-2.0", "coherelabs/cohere-transcribe-2.0-nano"}
+)
+
+
 class TranscriptionTruncatedError(RuntimeError):
     """Raised when an autoregressive ASR model exhausts its output budget."""
 
@@ -71,10 +92,11 @@ def requires_remote_code(model_name: str) -> bool:
 
 
 def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[str] | None:
-    """Read Cohere 2.0 capabilities without loading weights or running Hub code.
+    """Read Wyoming language capabilities without network access or loading weights.
 
-    None preserves Wyoming's default languages for models not identified as Cohere 2.0.
-    An empty list means a Cohere 2.0 model has no readable language metadata.
+    Official Cohere 2.0 checkpoints have defaults when local metadata is unavailable.
+    None preserves Wyoming's default languages for non-Cohere models, while an empty
+    list means no languages could be determined for a Cohere 2.0 model.
     """
     resolved = _resolve_model_name(model_name)
     if resolved.startswith(("openai/whisper-", "distil-whisper/")) or requires_remote_code(
@@ -82,7 +104,8 @@ def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[st
     ):
         return None
 
-    is_cohere_v2 = resolved.lower().startswith("coherelabs/cohere-transcribe-2.")
+    repo_id = resolved.lower()
+    is_cohere_v2 = repo_id.startswith("coherelabs/cohere-transcribe-2.")
     path = Path(resolved)
     filename = "processor_config.json"
     try:
@@ -91,25 +114,31 @@ def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[st
         else:
             from huggingface_hub import hf_hub_download  # noqa: PLC0415
 
-            path = Path(hf_hub_download(resolved, filename, cache_dir=cache_dir, etag_timeout=3))
+            path = Path(
+                hf_hub_download(resolved, filename, cache_dir=cache_dir, local_files_only=True)
+            )
         config = json.loads(path.read_text(encoding="utf-8"))
     except Exception:
-        # This optional lookup must not break discovery if the Hub transport fails.
+        # A cache miss or unreadable metadata must not break discovery.
         logger.debug("Could not read language capabilities for %s", resolved, exc_info=True)
         config = None
 
     if not isinstance(config, dict):
+        if repo_id in _KNOWN_COHERE_ASR_V2_REPOS:
+            return list(_COHERE_ASR_V2_DEFAULT_LANGUAGES)
         return [] if is_cohere_v2 else None
     if not is_cohere_v2 and config.get("processor_class") != "CohereAsrV2Processor":
         return None
     try:
         languages = config["prompt_slots"]["language"]["values"]
     except (KeyError, TypeError):
-        return []
+        languages = None
 
-    if not isinstance(languages, list):
-        return []
-    return [code for code in languages if isinstance(code, str) and code]
+    return (
+        [code for code in languages if isinstance(code, str) and code]
+        if isinstance(languages, list)
+        else []
+    )
 
 
 def _is_cohere_asr_model() -> bool:
