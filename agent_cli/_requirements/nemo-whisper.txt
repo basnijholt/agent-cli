@@ -29,6 +29,7 @@ antlr4-python3-runtime==4.9.3 ; python_full_version < '3.14'
 anyio==4.13.0
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   watchfiles
 asttokens==3.0.1 ; python_full_version < '3.13'
@@ -53,15 +54,18 @@ braceexpand==0.1.7 ; python_full_version < '3.14'
 certifi==2026.5.20
     # via
     #   httpcore
+    #   httpcore2
     #   httpx
+    #   httpx2
     #   requests
     #   sentry-sdk
 cffi==2.0.0 ; python_full_version < '3.14'
     # via soundfile
 charset-normalizer==3.4.7 ; python_full_version < '3.14'
     # via requests
-click==8.4.1
+click==8.5.1
     # via
+    #   huggingface-hub
     #   jiwer
     #   lhotse
     #   nltk
@@ -75,7 +79,6 @@ cloudpickle==3.1.2 ; python_full_version < '3.14'
     #   nemo-toolkit
 colorama==0.4.6 ; python_full_version == '3.13.*' or sys_platform == 'win32'
     # via
-    #   click
     #   colorlog
     #   ipython
     #   loguru
@@ -99,7 +102,7 @@ cycler==0.12.1 ; python_full_version < '3.13'
     # via matplotlib
 cytoolz==1.1.0 ; python_full_version < '3.14'
     # via lhotse
-datasets==4.8.5 ; python_full_version < '3.14'
+datasets==5.2.0 ; python_full_version < '3.14'
     # via nemo-toolkit
 decorator==5.3.1 ; python_full_version < '3.14'
     # via
@@ -177,24 +180,28 @@ grpcio==1.80.0 ; python_full_version < '3.14'
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
-hf-xet==1.5.0 ; (python_full_version < '3.14' and platform_machine == 'AMD64') or (python_full_version < '3.14' and platform_machine == 'aarch64') or (python_full_version < '3.14' and platform_machine == 'amd64') or (python_full_version < '3.14' and platform_machine == 'arm64') or (python_full_version < '3.14' and platform_machine == 'x86_64')
+hf-xet==1.8.2 ; (python_full_version < '3.14' and platform_machine == 'AMD64') or (python_full_version < '3.14' and platform_machine == 'ARM64') or (python_full_version < '3.14' and platform_machine == 'aarch64') or (python_full_version < '3.14' and platform_machine == 'amd64') or (python_full_version < '3.14' and platform_machine == 'arm64') or (python_full_version < '3.14' and platform_machine == 'x86_64')
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
+httpcore2==2.2.0 ; python_full_version < '3.14'
+    # via httpx2
 httptools==0.8.0
     # via uvicorn
 httpx==0.28.1
     # via
     #   agent-cli
-    #   datasets
     #   fastapi
     #   fastapi-cloud-cli
-    #   huggingface-hub
-huggingface-hub==1.16.1 ; python_full_version < '3.14'
+httpx2==2.2.0 ; python_full_version < '3.14'
+    # via huggingface-hub
+huggingface-hub==2.7.0 ; python_full_version < '3.14'
     # via
     #   accelerate
     #   datasets
+    #   kernels
     #   nemo-toolkit
     #   peft
     #   tokenizers
@@ -208,6 +215,7 @@ idna==3.17
     #   anyio
     #   email-validator
     #   httpx
+    #   httpx2
     #   requests
     #   yarl
 indic-numtowords==1.1.0 ; python_full_version == '3.13.*'
@@ -244,6 +252,8 @@ kaldialign==0.9.1 ; (python_full_version == '3.13.*' and platform_machine != 'ar
     # via nemo-toolkit
 kaldiio==2.18.1 ; python_full_version < '3.13'
     # via nemo-toolkit
+kernels==0.19.1 ; python_full_version < '3.14'
+    # via transformers
 kiwisolver==1.5.0 ; python_full_version < '3.13'
     # via matplotlib
 lazy-loader==0.5 ; python_full_version < '3.14'
@@ -461,6 +471,7 @@ packaging==24.2 ; python_full_version < '3.14'
     #   datasets
     #   huggingface-hub
     #   hydra-core
+    #   kernels
     #   lazy-loader
     #   lhotse
     #   lightning
@@ -596,6 +607,7 @@ pyyaml==6.0.3
     #   aistore
     #   datasets
     #   huggingface-hub
+    #   kernels
     #   lhotse
     #   libcst
     #   lightning
@@ -623,7 +635,6 @@ regex==2026.5.9 ; python_full_version < '3.14'
 requests==2.34.2 ; python_full_version < '3.14'
     # via
     #   aistore
-    #   datasets
     #   pooch
     #   wandb
 resampy==0.4.3 ; python_full_version < '3.13'
@@ -744,10 +755,12 @@ texterrors==0.5.1 ; python_full_version < '3.13'
     # via nemo-toolkit
 threadpoolctl==3.6.0 ; python_full_version < '3.14'
     # via scikit-learn
-tokenizers==0.23.1 ; python_full_version < '3.14'
+tokenizers==0.23.3 ; python_full_version < '3.14'
     # via transformers
 toml==0.10.2 ; python_full_version == '3.13.*'
     # via nv-one-logger-core
+tomlkit==0.15.0 ; python_full_version < '3.14'
+    # via kernels
 toolz==1.1.0 ; python_full_version < '3.14'
     # via cytoolz
 torch==2.12.0 ; python_full_version < '3.14'
@@ -782,7 +795,7 @@ traitlets==5.15.0 ; python_full_version < '3.13'
     # via
     #   ipython
     #   matplotlib-inline
-transformers==5.16.1 ; python_full_version < '3.14'
+transformers==5.27.0 ; python_full_version < '3.14'
     # via
     #   nemo-toolkit
     #   peft
@@ -795,7 +808,6 @@ typer==0.26.3
     #   agent-cli
     #   fastapi-cli
     #   fastapi-cloud-cli
-    #   huggingface-hub
     #   pyannote-database
     #   transformers
 typing-extensions==4.15.0

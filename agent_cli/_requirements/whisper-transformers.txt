@@ -9,6 +9,7 @@ annotated-types==0.7.0
 anyio==4.13.0
     # via
     #   httpx
+    #   httpx2
     #   starlette
     #   watchfiles
 audioop-lts==0.2.2 ; python_full_version >= '3.13'
@@ -20,20 +21,22 @@ audioread==3.1.0
 certifi==2026.5.20
     # via
     #   httpcore
+    #   httpcore2
     #   httpx
+    #   httpx2
     #   requests
     #   sentry-sdk
 cffi==2.0.0
     # via soundfile
 charset-normalizer==3.4.7
     # via requests
-click==8.4.1
+click==8.5.1
     # via
+    #   huggingface-hub
     #   rich-toolkit
     #   uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   click
     #   tqdm
     #   typer
     #   uvicorn
@@ -76,11 +79,14 @@ fsspec==2024.12.0
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
-hf-xet==1.5.0 ; platform_machine == 'AMD64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
+hf-xet==1.8.2 ; platform_machine == 'AMD64' or platform_machine == 'ARM64' or platform_machine == 'aarch64' or platform_machine == 'amd64' or platform_machine == 'arm64' or platform_machine == 'x86_64'
     # via huggingface-hub
 httpcore==1.0.9
     # via httpx
+httpcore2==2.2.0
+    # via httpx2
 httptools==0.8.0
     # via uvicorn
 httpx==0.28.1
@@ -88,9 +94,11 @@ httpx==0.28.1
     #   agent-cli
     #   fastapi
     #   fastapi-cloud-cli
-    #   huggingface-hub
-huggingface-hub==1.16.1
+httpx2==2.2.0
+    # via huggingface-hub
+huggingface-hub==2.7.0
     # via
+    #   kernels
     #   tokenizers
     #   transformers
 idna==3.17
@@ -98,15 +106,19 @@ idna==3.17
     #   anyio
     #   email-validator
     #   httpx
+    #   httpx2
     #   requests
 jinja2==3.1.6
     # via
+    #   agent-cli
     #   fastapi
     #   torch
 joblib==1.5.3
     # via
     #   librosa
     #   scikit-learn
+kernels==0.19.1
+    # via transformers
 lazy-loader==0.5
     # via librosa
 librosa==0.11.0
@@ -193,6 +205,7 @@ nvidia-nvtx==13.0.85 ; sys_platform == 'linux'
 packaging==24.2
     # via
     #   huggingface-hub
+    #   kernels
     #   lazy-loader
     #   pooch
     #   transformers
@@ -231,6 +244,7 @@ python-multipart==0.0.29
 pyyaml==6.0.3
     # via
     #   huggingface-hub
+    #   kernels
     #   transformers
     #   uvicorn
 regex==2026.5.9
@@ -284,15 +298,17 @@ sympy==1.14.0
     # via torch
 threadpoolctl==3.6.0
     # via scikit-learn
-tokenizers==0.23.1
+tokenizers==0.23.3
     # via transformers
+tomlkit==0.15.0
+    # via kernels
 torch==2.12.0
     # via agent-cli
 tqdm==4.67.3
     # via
     #   huggingface-hub
     #   transformers
-transformers==5.16.1
+transformers==5.27.0
     # via agent-cli
 triton==3.7.0 ; sys_platform == 'linux'
     # via torch
@@ -301,7 +317,6 @@ typer==0.26.3
     #   agent-cli
     #   fastapi-cli
     #   fastapi-cloud-cli
-    #   huggingface-hub
     #   transformers
 typing-extensions==4.15.0
     # via

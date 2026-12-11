@@ -504,6 +504,7 @@ async def _receive_transcript(
         TranscriptStart,
         TranscriptStop,
     )
+    from wyoming.error import Error  # noqa: PLC0415
 
     transcript_text = ""
     while True:
@@ -518,6 +519,10 @@ async def _receive_transcript(
             logger.info("Final transcript: %s", transcript_text)
             if final_callback:
                 final_callback(transcript_text)
+            break
+        if Error.is_type(event.type):
+            error = Error.from_event(event)
+            logger.error("ASR server error: %s", error.text or error.code or "unknown error")
             break
         if TranscriptChunk.is_type(event.type):
             chunk = TranscriptChunk.from_event(event)

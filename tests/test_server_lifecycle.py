@@ -21,6 +21,9 @@ from fastapi import FastAPI
 from agent_cli.server.common import create_lifespan
 
 class Registry:
+    default_model = None
+    models = []
+
     async def start(self):
         pass
     async def stop(self):

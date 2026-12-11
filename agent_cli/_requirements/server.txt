@@ -16,13 +16,12 @@ certifi==2026.5.20
     #   httpcore
     #   httpx
     #   sentry-sdk
-click==8.4.1
+click==8.5.1
     # via
     #   rich-toolkit
     #   uvicorn
 colorama==0.4.6 ; sys_platform == 'win32'
     # via
-    #   click
     #   typer
     #   uvicorn
 detect-installer==0.1.0

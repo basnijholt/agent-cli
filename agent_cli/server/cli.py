@@ -263,8 +263,8 @@ def _check_transformers_audio_model_deps(models: list[str]) -> None:
 
     missing_str = ", ".join(missing)
     err_console.print(
-        "[bold red]Error:[/bold red] Cohere Transcribe support via the transformers backend "
-        f"also requires: [cyan]{missing_str}[/cyan]. "
+        "[bold red]Error:[/bold red] Remote-code Cohere Transcribe models via the transformers backend "
+        f"also require: [cyan]{missing_str}[/cyan]. "
         "Run: [cyan]pip install librosa soundfile sentencepiece protobuf[/cyan]",
     )
     raise typer.Exit(1)
@@ -390,7 +390,7 @@ def asr_cmd(  # noqa: C901, PLR0912, PLR0915
             help=(
                 "Fallback language code for requests that omit `language`. "
                 "Required for models that do not support language auto-detection "
-                "(for example Cohere Transcribe)."
+                "(for example Cohere Transcribe 03-2026)."
             ),
         ),
     ] = None,

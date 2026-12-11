@@ -8,7 +8,7 @@ Run a local ASR server with automatic backend selection based on your platform:
 
 - **macOS Apple Silicon** → [mlx-whisper](https://github.com/ml-explore/mlx-examples/tree/main/whisper) (Metal acceleration)
 - **Linux/CUDA** → [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (CTranslate2)
-- **HuggingFace** → [transformers](https://huggingface.co/docs/transformers/model_doc/whisper) (supports safetensors models, Qwen3-ASR, and known remote-code ASR models such as Cohere Transcribe)
+- **HuggingFace** → [transformers](https://huggingface.co/docs/transformers/model_doc/whisper) (supports safetensors models, Qwen3-ASR, Cohere Transcribe 2.0, and known remote-code ASR models)
 - **NVIDIA Parakeet** → [NeMo](https://github.com/NVIDIA/NeMo) (e.g., `parakeet-tdt-0.6b-v3`)
 
 > [!NOTE]
@@ -29,13 +29,12 @@ Run a local ASR server with automatic backend selection based on your platform:
 > agent-cli server asr --backend mlx
 > ```
 >
-> Cohere Transcribe via HuggingFace transformers:
+> Cohere Transcribe 2.0 Nano via native HuggingFace transformers support:
 > ```bash
-> pip install "agent-cli[whisper-transformers]" librosa soundfile sentencepiece protobuf
+> pip install "agent-cli[whisper-transformers]"
 > agent-cli server asr \
 >   --backend transformers \
->   --model CohereLabs/cohere-transcribe-03-2026 \
->   --default-language en
+>   --model CohereLabs/cohere-transcribe-2.0-nano
 > ```
 >
 > Qwen3-ASR via native HuggingFace transformers support:
@@ -66,7 +65,7 @@ Run a local ASR server with automatic backend selection based on your platform:
 
 > [!IMPORTANT]
 > Some backend/model combinations support fewer features than Whisper.
-> For example, Cohere Transcribe currently requires an explicit language and does not provide translation or timestamped subtitle output.
+> For example, neither generation of Cohere Transcribe provides translation or timestamped subtitle output in this server, and Cohere Transcribe 03-2026 requires an explicit language.
 
 ## Usage
 
@@ -104,11 +103,10 @@ agent-cli server asr --backend nemo --model parakeet-tdt-0.6b-v3
 # Preload model at startup and wait until ready
 agent-cli server asr --preload
 
-# Run Cohere Transcribe through the transformers backend
+# Run Cohere Transcribe 2.0 through its native transformers integration
 agent-cli server asr \
   --backend transformers \
-  --model CohereLabs/cohere-transcribe-03-2026 \
-  --default-language en
+  --model CohereLabs/cohere-transcribe-2.0
 
 # Run Qwen3-ASR through its native transformers integration
 agent-cli server asr \
@@ -133,7 +131,7 @@ agent-cli server asr \
 | `--device, -d` | `auto` | Compute device: `auto` (detect GPU), `cuda`, `cuda:0`, `mps`, `cpu`. MLX backend always uses Apple Silicon |
 | `--compute-type` | `auto` | Precision for faster-whisper: `auto`, `float16`, `int8`, `int8_float16`. Lower precision = faster + less VRAM |
 | `--cache-dir` | - | Custom directory for downloaded models (default: HuggingFace cache) |
-| `--default-language` | - | Fallback language code for requests that omit `language`. Required for models that do not support language auto-detection (for example Cohere Transcribe). |
+| `--default-language` | - | Fallback language code for requests that omit `language`. Required for models that do not support language auto-detection (for example Cohere Transcribe 03-2026). |
 | `--trust-remote-code` | `false` | Allow Hugging Face model repositories to execute custom Python code. Known supported remote-code ASR models are trusted automatically. |
 | `--max-new-tokens` | `4096` | Maximum output tokens for autoregressive transformers ASR models. Increase for unusually long audio |
 | `--ttl` | `300` | Seconds of inactivity before unloading model from memory. Set to 0 to keep loaded indefinitely |
@@ -304,7 +302,7 @@ pip install "agent-cli[whisper-transformers]"
 agent-cli server asr --backend transformers
 ```
 
-This uses HuggingFace's `transformers` library, which supports loading `.safetensors` models directly from the Hub. Qwen3-ASR requires `transformers>=5.13.0` and supports automatic language detection and transcription prompts.
+This uses HuggingFace's `transformers` library to load `.safetensors` models directly from the Hub. The `whisper-transformers` extra installs `transformers>=5.27.0`, which supports both Qwen3-ASR and Cohere Transcribe 2.0.
 
 ### Qwen3-ASR
 
@@ -327,7 +325,17 @@ agent-cli daemon install whisper -- \
   --model Qwen/Qwen3-ASR-1.7B-hf
 ```
 
-For Cohere Transcribe specifically:
+### Cohere Transcribe 2.0
+
+[`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and the smaller [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) are supported natively with `transformers>=5.27.0`. Install `agent-cli[whisper-transformers]` and run either model with `--backend transformers`. No `--trust-remote-code` flag or additional packages (`sentencepiece`, `protobuf`, or `torchaudio`) are needed.
+
+- Omit `language` and leave `--default-language` unset to let the model auto-detect the spoken language. Auto mode does not return the detected language code; the server reports `unknown`.
+- To choose a language explicitly, use one of the 14 supported codes: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`.
+- Audio longer than 35 seconds is automatically split into chunks and reassembled into one transcript.
+- Wyoming discovery does not contact Hugging Face. It uses local processor metadata when available and otherwise advertises the 14 languages above for these two checkpoints, even before download.
+- The server does not support translation, timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
+
+### Cohere Transcribe 03-2026 (legacy)
 
 ```bash
 pip install "agent-cli[whisper-transformers]" librosa soundfile sentencepiece protobuf
@@ -336,8 +344,6 @@ agent-cli server asr \
   --model CohereLabs/cohere-transcribe-03-2026 \
   --default-language en
 ```
-
-Notes for Cohere Transcribe:
 
 - The HuggingFace repo is gated; you must accept the model terms on Hugging Face first.
 - Set `--default-language` unless every client request will pass `language`.
