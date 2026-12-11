@@ -186,6 +186,7 @@ vectordb = [
 ]
 whisper-transformers = [
     { name = "fastapi", extra = ["standard"] },
+    { name = "jinja2" },
     { name = "librosa" },
     { name = "torch" },
     { name = "transformers" },
@@ -236,6 +237,7 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'memory'", specifier = ">=0.20.0" },
     { name = "huggingface-hub", marker = "extra == 'rag'", specifier = ">=0.20.0" },
     { name = "huggingface-hub", marker = "extra == 'vectordb'", specifier = ">=0.20.0" },
+    { name = "jinja2", marker = "extra == 'whisper-transformers'", specifier = ">=3.1.6" },
     { name = "kokoro", marker = "python_full_version < '3.14' and extra == 'kokoro'", specifier = ">=0.9.0" },
     { name = "librosa", marker = "extra == 'whisper-transformers'", specifier = ">=0.10.0" },
     { name = "markdown-code-runner", marker = "extra == 'dev'", specifier = ">=2.7.0" },
@@ -282,7 +284,7 @@ requires-dist = [
     { name = "setproctitle" },
     { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.4.6" },
     { name = "soundfile", marker = "python_full_version < '3.14' and extra == 'kokoro'", specifier = ">=0.12.0" },
-    { name = "torch", marker = "extra == 'whisper-transformers'", specifier = ">=2.0.0" },
+    { name = "torch", marker = "extra == 'whisper-transformers'", specifier = ">=2.6" },
     { name = "transformers", marker = "python_full_version < '3.14' and extra == 'kokoro'", specifier = ">=4.40.0" },
     { name = "transformers", marker = "extra == 'memory'", specifier = ">=4.30.0" },
     { name = "transformers", marker = "extra == 'rag'", specifier = ">=4.30.0" },

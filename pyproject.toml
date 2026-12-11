@@ -67,9 +67,10 @@ mlx-whisper = [
 ]
 whisper-transformers = [
     "agent-cli[server]",
+    "jinja2>=3.1.6",  # Minimum for transformers transcription templates.
     "librosa>=0.10.0",
     "transformers>=5.27.0",
-    "torch>=2.0.0",
+    "torch>=2.6",
 ]
 nemo-whisper = [
     "agent-cli[server]",
