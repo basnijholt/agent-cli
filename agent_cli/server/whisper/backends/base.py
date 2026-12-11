@@ -43,6 +43,10 @@ class UnsupportedRequestError(ValueError):
     """Raised when the backend cannot satisfy the requested transcription behavior."""
 
 
+class IncompatibleDependencyError(RuntimeError):
+    """Raised when an installed dependency cannot support the selected model."""
+
+
 @runtime_checkable
 class WhisperBackend(Protocol):
     """Protocol for Whisper transcription backends.

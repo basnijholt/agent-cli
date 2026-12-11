@@ -14,7 +14,10 @@ from wyoming.error import Error
 from wyoming.info import Describe, Info
 
 from agent_cli import constants
-from agent_cli.server.whisper.backends.base import UnsupportedRequestError
+from agent_cli.server.whisper.backends.base import (
+    IncompatibleDependencyError,
+    UnsupportedRequestError,
+)
 from agent_cli.server.whisper.backends.transformers import get_checkpoint_languages
 from agent_cli.server.whisper.languages import WHISPER_LANGUAGE_CODES
 from agent_cli.server.whisper.model_manager import WhisperModelConfig
@@ -119,6 +122,10 @@ async def test_describe_preserves_whisper_languages_without_processor_config(
     ("failure", "message"),
     [
         (UnsupportedRequestError("Supported languages: en, uk"), "Supported languages: en, uk"),
+        (
+            IncompatibleDependencyError("Upgrade to transformers>=5.27.0."),
+            "Upgrade to transformers>=5.27.0.",
+        ),
         (RuntimeError("internal details"), "Transcription failed."),
     ],
 )

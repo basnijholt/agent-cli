@@ -15,7 +15,11 @@ from wyoming.server import AsyncEventHandler, AsyncServer
 
 from agent_cli import constants
 from agent_cli.server.common import run_wyoming_server
-from agent_cli.server.whisper.backends.base import InvalidAudioError, UnsupportedRequestError
+from agent_cli.server.whisper.backends.base import (
+    IncompatibleDependencyError,
+    InvalidAudioError,
+    UnsupportedRequestError,
+)
 from agent_cli.server.whisper.backends.transformers import get_checkpoint_languages
 from agent_cli.server.whisper.languages import WHISPER_LANGUAGE_CODES
 from agent_cli.services import pcm_to_wav
@@ -123,7 +127,7 @@ class WyomingWhisperHandler(AsyncEventHandler):
                 task="transcribe",
                 initial_prompt=self._initial_prompt,
             )
-        except (InvalidAudioError, UnsupportedRequestError) as exc:
+        except (InvalidAudioError, UnsupportedRequestError, IncompatibleDependencyError) as exc:
             response = Error(text=str(exc)).event()
         except Exception:
             logger.exception("Wyoming transcription failed")

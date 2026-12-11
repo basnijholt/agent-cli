@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 import sys
 import traceback
 import wave
 import weakref
+from concurrent.futures import Future
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,7 +22,11 @@ if TYPE_CHECKING:
 
 from agent_cli.server.whisper.backends import audio as audio_preparation
 from agent_cli.server.whisper.backends import transformers as backend
-from agent_cli.server.whisper.backends.base import BackendConfig, InvalidAudioError
+from agent_cli.server.whisper.backends.base import (
+    BackendConfig,
+    IncompatibleDependencyError,
+    InvalidAudioError,
+)
 
 
 class _FakeTemplateError(Exception):
@@ -99,6 +105,25 @@ def test_download_model_preserves_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     assert calls["cache_dir"] is None
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_type", [RuntimeError, asyncio.CancelledError])
+async def test_failed_load_shuts_down_executor(error_type: type[BaseException]) -> None:
+    """A failed or cancelled load must not leave the backend marked as loaded."""
+    whisper_backend = backend.TransformersWhisperBackend(BackendConfig(model_name="tiny"))
+    failed_load: Future[str] = Future()
+    failed_load.set_exception(error_type("model load failed"))
+
+    with patch.object(backend, "ProcessPoolExecutor", autospec=True) as pool:
+        executor = pool.return_value
+        executor.submit.return_value = failed_load
+        with pytest.raises(error_type, match="model load failed"):
+            await whisper_backend.load()
+
+    assert not whisper_backend.is_loaded
+    assert whisper_backend.device is None
+    executor.shutdown.assert_called_once_with(wait=False, cancel_futures=True)
+
+
 def test_load_qwen3_asr_uses_multimodal_model(monkeypatch: pytest.MonkeyPatch) -> None:
     """Qwen3-ASR must not be loaded through the speech-seq2seq auto class."""
     calls: dict[str, object] = {}
@@ -169,21 +194,21 @@ def test_load_model_config_error(
     config_error: ValueError | KeyError,
     unsupported_cohere: bool,
 ) -> None:
-    """Give upgrade instructions only when Transformers rejects cohere_asr_v2."""
+    """Report unsupported cohere_asr_v2 even without the newer multimodal class."""
     monkeypatch.setitem(sys.modules, "torch", SimpleNamespace())
     monkeypatch.setitem(
         sys.modules,
         "transformers",
         SimpleNamespace(
             AutoConfig=SimpleNamespace(from_pretrained=Mock(side_effect=config_error)),
-            AutoModelForMultimodalLM=object(),
             AutoModelForSpeechSeq2Seq=object(),
             AutoProcessor=object(),
         ),
     )
     monkeypatch.setattr(backend, "set_process_title", lambda _title: None)
 
-    with pytest.raises(RuntimeError if unsupported_cohere else type(config_error)) as raised:
+    error_type = IncompatibleDependencyError if unsupported_cohere else type(config_error)
+    with pytest.raises(error_type) as raised:
         backend._load_model_in_subprocess("CohereLabs/cohere-transcribe-2.0", "cpu", None, False)
 
     if unsupported_cohere:

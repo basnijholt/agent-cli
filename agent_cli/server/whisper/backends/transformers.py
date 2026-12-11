@@ -19,6 +19,7 @@ from agent_cli.core.process import set_process_title
 from agent_cli.server.whisper.backends.audio import prepare_wav_audio
 from agent_cli.server.whisper.backends.base import (
     BackendConfig,
+    IncompatibleDependencyError,
     TranscriptionResult,
     UnsupportedRequestError,
 )
@@ -195,7 +196,6 @@ def _load_model_in_subprocess(
     import torch  # noqa: PLC0415
     from transformers import (  # noqa: PLC0415
         AutoConfig,
-        AutoModelForMultimodalLM,
         AutoModelForSpeechSeq2Seq,
         AutoProcessor,
     )
@@ -227,10 +227,15 @@ def _load_model_in_subprocess(
             'Run `pip install -U "agent-cli[whisper-transformers]"` or upgrade transformers '
             "and jinja2 in your existing PyTorch environment."
         )
-        raise RuntimeError(msg) from exc
+        raise IncompatibleDependencyError(msg) from exc
     is_qwen3_asr = model_config.model_type == "qwen3_asr"
     is_cohere_asr_v2 = model_config.model_type == "cohere_asr_v2"
-    model_class = AutoModelForMultimodalLM if is_qwen3_asr else AutoModelForSpeechSeq2Seq
+    if is_qwen3_asr:
+        from transformers import AutoModelForMultimodalLM  # noqa: PLC0415
+
+        model_class = AutoModelForMultimodalLM
+    else:
+        model_class = AutoModelForSpeechSeq2Seq
 
     _state.processor = AutoProcessor.from_pretrained(
         model_name,
@@ -726,19 +731,25 @@ class TransformersWhisperBackend:
 
         start_time = time.time()
 
-        ctx = get_context("spawn")
-        self._executor = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
-
         download_root = str(self._config.cache_dir) if self._config.cache_dir else None
         loop = asyncio.get_running_loop()
-        self._device = await loop.run_in_executor(
-            self._executor,
-            _load_model_in_subprocess,
-            self._resolved_model,
-            self._config.device,
-            download_root,
-            self._config.trust_remote_code,
-        )
+        ctx = get_context("spawn")
+        executor = ProcessPoolExecutor(max_workers=1, mp_context=ctx)
+        try:
+            device = await loop.run_in_executor(
+                executor,
+                _load_model_in_subprocess,
+                self._resolved_model,
+                self._config.device,
+                download_root,
+                self._config.trust_remote_code,
+            )
+        except BaseException:
+            executor.shutdown(wait=False, cancel_futures=True)
+            raise
+
+        self._executor = executor
+        self._device = device
 
         load_duration = time.time() - start_time
         logger.info(
