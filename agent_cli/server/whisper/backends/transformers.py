@@ -15,8 +15,6 @@ from multiprocessing import get_context
 from pathlib import Path
 from typing import Any, Literal
 
-from httpx import HTTPError
-
 from agent_cli.core.process import set_process_title
 from agent_cli.server.whisper.backends.audio import prepare_wav_audio
 from agent_cli.server.whisper.backends.base import (
@@ -75,8 +73,8 @@ def requires_remote_code(model_name: str) -> bool:
 def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[str] | None:
     """Read Cohere 2.0 capabilities without loading weights or running Hub code.
 
-    None retains the existing Wyoming capabilities for other known processors.
-    An empty list means no language capabilities could be verified.
+    None preserves Wyoming's default languages for models not identified as Cohere 2.0.
+    An empty list means a Cohere 2.0 model has no readable language metadata.
     """
     resolved = _resolve_model_name(model_name)
     if resolved.startswith(("openai/whisper-", "distil-whisper/")) or requires_remote_code(
@@ -84,6 +82,7 @@ def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[st
     ):
         return None
 
+    is_cohere_v2 = resolved.lower().startswith("coherelabs/cohere-transcribe-2.")
     path = Path(resolved)
     filename = "processor_config.json"
     try:
@@ -94,16 +93,18 @@ def get_checkpoint_languages(model_name: str, cache_dir: Path | None) -> list[st
 
             path = Path(hf_hub_download(resolved, filename, cache_dir=cache_dir, etag_timeout=3))
         config = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(config, dict):
-            return []
-        if config.get("processor_class") not in (
-            None,
-            "CohereAsrV2Processor",
-        ) and not resolved.lower().startswith("coherelabs/cohere-transcribe-2."):
-            return None
-        languages = config["prompt_slots"]["language"]["values"]
-    except (HTTPError, ImportError, KeyError, OSError, TypeError, ValueError):
+    except Exception:
+        # This optional lookup must not break discovery if the Hub transport fails.
         logger.debug("Could not read language capabilities for %s", resolved, exc_info=True)
+        config = None
+
+    if not isinstance(config, dict):
+        return [] if is_cohere_v2 else None
+    if not is_cohere_v2 and config.get("processor_class") != "CohereAsrV2Processor":
+        return None
+    try:
+        languages = config["prompt_slots"]["language"]["values"]
+    except (KeyError, TypeError):
         return []
 
     if not isinstance(languages, list):
