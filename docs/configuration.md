@@ -184,12 +184,14 @@ llm_gemini_model = "gemini-3-flash-preview"
 asr_gemini_model = "gemini-3-flash-preview"
 
 # TTS model and voice
-tts_gemini_model = "gemini-2.5-flash-preview-tts"
+tts_gemini_model = "gemini-3.8-flash-lite-tts"
 tts_gemini_voice = "Kore"
 
 # API key (can also use GEMINI_API_KEY env var)
 # gemini_api_key = "..."
 ```
+
+If you pinned `gemini-2.5-flash-preview-tts` or `gemini-2.5-pro-preview-tts`, replace it with `gemini-3.8-flash-lite-tts` or `gemini-3.8-flash-tts`, respectively. See [Google's December 18, 2026 shutdown notice](https://aistudio.google.com/docs/deprecations#audio-models).
 
 ### Wyoming (Local Services)
 
