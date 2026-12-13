@@ -330,46 +330,59 @@ async def test_synthesize_speech_kokoro_delegates_to_openai(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("model", "api_version", "returns_wav"),
+    [
+        ("gemini-3.8-flash-lite-tts", "v1beta", True),
+        ("gemini-3.8-flash-tts", "v1beta", True),
+        ("gemini-3.8-flash-lite-tts", "v1beta", False),
+        ("gemini-2.5-flash-preview-tts", None, False),
+    ],
+)
 @patch("agent_cli.services._get_gemini_client")
-async def test_synthesize_speech_gemini(mock_get_gemini_client: MagicMock) -> None:
-    """Test the synthesize_speech_gemini function."""
-    mock_text = "test text"
-    mock_logger = MagicMock()
-
-    # Mock the Gemini client and response structure
-    mock_client_instance = mock_get_gemini_client.return_value
-
-    # Gemini returns raw PCM data (24kHz, 16-bit, mono)
-    mock_pcm_data = b"\x00\x00" * 100  # 100 samples of silence
-    mock_part = MagicMock()
-    mock_part.inline_data.data = mock_pcm_data
-    mock_content = MagicMock()
-    mock_content.parts = [mock_part]
-    mock_candidate = MagicMock()
-    mock_candidate.content = mock_content
+async def test_synthesize_speech_gemini(
+    mock_get_gemini_client: MagicMock,
+    model: str,
+    api_version: str | None,
+    returns_wav: bool,
+) -> None:
+    """Pass WAV through intact and wrap legacy PCM exactly once."""
+    text = "Test text."
+    pcm_data = b"\x01\x02" * 100
+    wav_data = pcm_to_wav(pcm_data, sample_rate=24000)
     mock_response = MagicMock()
-    mock_response.candidates = [mock_candidate]
-
-    mock_client_instance.aio.models.generate_content = AsyncMock(return_value=mock_response)
-
+    mock_part = mock_response.candidates.__getitem__(0).content.parts.__getitem__(0)
+    mock_part.inline_data.data = wav_data if returns_wav else pcm_data
+    generate_content = AsyncMock(return_value=mock_response)
+    mock_get_gemini_client.return_value.aio.models.generate_content = generate_content
     gemini_tts_cfg = config.GeminiTTS(
-        tts_gemini_model="gemini-2.5-flash-preview-tts",
-        tts_gemini_voice="Kore",
+        tts_gemini_model=model,
+        tts_gemini_voice="Puck",
         gemini_api_key="test_api_key",
     )
 
-    with patch("agent_cli.services._gemini_types_module"):
-        result = await synthesize_speech_gemini(mock_text, gemini_tts_cfg, mock_logger)
+    with patch("agent_cli.services._gemini_types_module") as mock_types:
+        result = await synthesize_speech_gemini(text, gemini_tts_cfg, MagicMock())
 
-    # Result should be WAV data (converted from PCM)
-    assert result[:4] == b"RIFF"  # WAV header
-    mock_get_gemini_client.assert_called_once_with("test_api_key")
-    mock_client_instance.aio.models.generate_content.assert_called_once()
-
-    # Verify the call arguments
-    call_kwargs = mock_client_instance.aio.models.generate_content.call_args[1]
-    assert call_kwargs["model"] == "gemini-2.5-flash-preview-tts"
-    assert call_kwargs["contents"] == mock_text
+    assert result == wav_data
+    with wave.open(BytesIO(result), "rb") as wav:
+        assert (wav.getframerate(), wav.getsampwidth(), wav.getnchannels()) == (24000, 2, 1)
+        assert wav.readframes(100) == pcm_data
+    if api_version:
+        mock_get_gemini_client.assert_called_once_with("test_api_key", api_version=api_version)
+    else:
+        mock_get_gemini_client.assert_called_once_with("test_api_key")
+    types = mock_types.return_value
+    types.PrebuiltVoiceConfig.assert_called_once_with(voice_name="Puck")
+    types.GenerateContentConfig.assert_called_once_with(
+        response_modalities=["AUDIO"],
+        speech_config=types.SpeechConfig.return_value,
+    )
+    generate_content.assert_awaited_once_with(
+        model=model,
+        contents=text,
+        config=types.GenerateContentConfig.return_value,
+    )
 
 
 @pytest.mark.asyncio
