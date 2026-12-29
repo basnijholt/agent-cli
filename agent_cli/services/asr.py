@@ -21,7 +21,7 @@ from agent_cli.core.audio import (
     setup_input_stream,
 )
 from agent_cli.core.audio_format import check_ffmpeg_available, convert_audio_to_wyoming_format
-from agent_cli.core.utils import err_console, manage_send_receive_tasks
+from agent_cli.core.utils import err_console
 from agent_cli.services import (
     transcribe_audio_gemini,
     transcribe_audio_openai,
@@ -238,6 +238,7 @@ class LivePreviewStreamer:
             logger=self.logger,
             quiet=True,
             extra_instructions=self.extra_instructions,
+            error_callback=partial(self.logger.debug, "Live transcription preview failed: %s"),
         )
         text = text.strip()
         if not text or text == self._last_text:
@@ -786,7 +787,7 @@ async def _transcribe_live_audio_wyoming(
                 if live_preview is not None:
                     live_preview.reset_log()
                     live_preview_task = asyncio.create_task(live_preview.run())
-                send_task, recv_task = await manage_send_receive_tasks(
+                send_task = asyncio.create_task(
                     _send_audio(
                         client,
                         stream,
@@ -801,14 +802,22 @@ async def _transcribe_live_audio_wyoming(
                         live_preview_callback=live_preview.add_chunk if live_preview else None,
                         result_timeout=result_timeout,
                     ),
+                )
+                recv_task = asyncio.create_task(
                     _receive_transcript(
                         client,
                         logger,
                         chunk_callback=chunk_callback,
                         final_callback=final_callback,
                     ),
-                    return_when=asyncio.FIRST_EXCEPTION,
                 )
+                try:
+                    await asyncio.wait((send_task, recv_task), return_when=asyncio.FIRST_EXCEPTION)
+                finally:
+                    # Let the sender save its PCM before the stream and connection close.
+                    send_task.cancel()
+                    recv_task.cancel()
+                    await asyncio.gather(send_task, recv_task, return_exceptions=True)
                 if not send_task.cancelled():
                     send_task.result()
                 result = recv_task.result()

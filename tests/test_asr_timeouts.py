@@ -222,6 +222,26 @@ async def test_silent_peer_times_out_after_audio_stop(monkeypatch: pytest.Monkey
     assert errors == ["Wyoming ASR timed out waiting for the final transcript."]
 
 
+@pytest.mark.asyncio
+async def test_preview_timeout_stays_off_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Under --quiet, logging.lastResort prints WARNING records before the main failure."""
+    monkeypatch.setattr(asr, "_WYOMING_RESULT_TIMEOUT", 0.05)
+    caplog.set_level(logging.DEBUG)
+    async with _peer() as cfg, asyncio.timeout(1):
+        preview = asr.LivePreviewStreamer(
+            asr.LivePreviewConfig(min_audio_seconds=0),
+            wyoming_asr_cfg=cfg,
+            logger=logging.getLogger(__name__),
+        )
+        await preview.add_chunk(b"\x00\x00")
+        await preview.emit_partial()
+    assert "timed out waiting for the final transcript" in caplog.text
+    assert all(record.levelno < logging.WARNING for record in caplog.records)
+
+
 @pytest.mark.parametrize("save", [True, False])
 def test_quiet_stop_timeout_can_retry_saved_recording(
     tmp_path: Path,
