@@ -338,10 +338,11 @@ async def read_audio_stream(
     seconds_streamed = 0.0
     while not stop_event.is_set():
         try:
-            data, _overflow = await asyncio.to_thread(
-                stream.read,
-                constants.AUDIO_CHUNK_SIZE,
-            )
+            # Read only ready frames so cancellation cannot close the stream under a read.
+            if stream.read_available < constants.AUDIO_CHUNK_SIZE:
+                await asyncio.sleep(0.01)
+                continue
+            data, _overflow = stream.read(constants.AUDIO_CHUNK_SIZE)
         except Exception:
             logger.exception("Error reading audio")
             break
@@ -368,6 +369,8 @@ async def read_audio_stream(
                         style=progress_style,
                     ),
                 )
+        # A ready buffer and a fast handler may otherwise never yield to the receiver.
+        await asyncio.sleep(0)
 
 
 def setup_input_stream(

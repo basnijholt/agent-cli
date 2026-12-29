@@ -15,7 +15,7 @@ from wyoming.asr import Transcribe, Transcript, TranscriptChunk
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.error import Error
 
-from agent_cli import config
+from agent_cli import config, constants
 from agent_cli.services import asr, transcribe_audio_gemini, transcribe_audio_openai
 
 if TYPE_CHECKING:
@@ -239,6 +239,7 @@ async def test_send_audio() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
+    stream.read_available = constants.AUDIO_CHUNK_SIZE
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     levels: list[bytes] = []
@@ -286,6 +287,7 @@ async def test_send_audio_does_not_wait_for_audio_level_callback() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
+    stream.read_available = constants.AUDIO_CHUNK_SIZE
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     callback_started = threading.Event()

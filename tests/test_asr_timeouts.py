@@ -8,8 +8,9 @@ import socket
 import wave
 from array import array
 from contextlib import asynccontextmanager, nullcontext
+from threading import Event as ThreadEvent
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import AsyncMock, MagicMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock, PropertyMock
 
 import pytest
 from typer.testing import CliRunner
@@ -18,7 +19,7 @@ from wyoming.audio import AudioChunk, AudioStop
 from wyoming.client import AsyncTcpClient
 from wyoming.event import async_read_event, async_write_event
 
-from agent_cli import config
+from agent_cli import config, constants
 from agent_cli.cli import app
 from agent_cli.core import process
 from agent_cli.core.utils import InteractiveStopEvent
@@ -87,7 +88,59 @@ def _one_chunk(monkeypatch: pytest.MonkeyPatch, stop: InteractiveStopEvent, pcm:
         stop.set()
         return array("b", pcm), False
 
-    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(Mock(read=read))))
+    stream = Mock(read=read, read_available=constants.AUDIO_CHUNK_SIZE)
+    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(stream)))
+
+
+def test_peer_close_does_not_leave_mic_read_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SoundDevice only promises a non-blocking read up to InputStream.read_available."""
+    checked_mic = ThreadEvent()
+    stream = MagicMock()
+
+    def available() -> int:
+        checked_mic.set()
+        return 0
+
+    def read(_frames: int) -> tuple[array, bool]:
+        checked_mic.set()
+        ThreadEvent().wait(0.5)  # Model missing frames without hanging the test on regression.
+        return array("b"), False
+
+    async def read_event() -> None:
+        assert await asyncio.to_thread(checked_mic.wait, 0.5)
+
+    type(stream).read_available = PropertyMock(side_effect=available)
+    stream.read.side_effect = read
+    monkeypatch.setattr("sounddevice.InputStream", Mock(return_value=stream))
+    monkeypatch.setattr(process, "PID_DIR", tmp_path)
+    connect = MagicMock()
+    connect.return_value.__aenter__.return_value = AsyncMock(
+        read_event=AsyncMock(side_effect=read_event)
+    )
+    monkeypatch.setattr(asr, "wyoming_client_context", connect)
+
+    config_file = tmp_path / "config.toml"
+    config_file.touch()
+    result = CliRunner().invoke(
+        app,
+        [
+            "transcribe",
+            "--config",
+            str(config_file),
+            "--quiet",
+            "--no-llm",
+            "--no-clipboard",
+            "--asr-provider",
+            "wyoming",
+            "--no-save-recording",
+        ],
+    )
+    assert result.exit_code == 1, result.output
+    assert "connection closed before returning a final transcript" in result.stderr
+    stream.abort.assert_called_once()
+    stream.read.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -208,8 +261,19 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
     monkeypatch.setattr(
         "agent_cli.agents.transcribe.signal_handling_context", Mock(return_value=nullcontext(stop))
     )
+    config_file = tmp_path / "config.toml"
+    config_file.touch()
     runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
-    args = ["transcribe", "--quiet", "--no-llm", "--no-clipboard", "--asr-provider", "wyoming"]
+    args = [
+        "transcribe",
+        "--config",
+        str(config_file),
+        "--quiet",
+        "--no-llm",
+        "--no-clipboard",
+        "--asr-provider",
+        "wyoming",
+    ]
     result = runner.invoke(app, [*args, "--save-recording" if save else "--no-save-recording"])
     assert result.exit_code == 1, result.output
     assert not result.stdout

@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from agent_cli import config
+from agent_cli import config, constants
 from agent_cli.agents import transcribe
 from tests.mocks.wyoming import MockASRClient
 
@@ -39,6 +39,7 @@ async def test_transcribe_main_llm_enabled(
     mock_process_and_update_clipboard.return_value = "Hello world."
     # Mock audio stream
     mock_stream = MagicMock()
+    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
     mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\0" * 1024), False)
     mock_open_audio_stream.return_value.__enter__.return_value = mock_stream
     assert mock_setup_input_stream  # Used to satisfy linter
@@ -122,6 +123,7 @@ async def test_transcribe_main(
     """Test the main function of the transcribe agent."""
     # Mock audio stream
     mock_stream = MagicMock()
+    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
     mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\0" * 1024), False)
     mock_open_audio_stream.return_value.__enter__.return_value = mock_stream
     assert mock_setup_input_stream  # Used to satisfy linter
@@ -519,6 +521,7 @@ async def test_transcribe_includes_clipboard_context(
     mock_process_and_update_clipboard.return_value = "Hello world."
     # Mock audio stream
     mock_stream = MagicMock()
+    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
     mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\0" * 1024), False)
     mock_open_audio_stream.return_value.__enter__.return_value = mock_stream
     assert mock_setup_input_stream  # Used to satisfy linter
@@ -605,6 +608,7 @@ async def test_transcribe_with_logging(
 
     # Mock audio stream
     mock_stream = MagicMock()
+    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
     mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\0" * 1024), False)
     mock_open_audio_stream.return_value.__enter__.return_value = mock_stream
     assert mock_setup_input_stream  # Used to satisfy linter

@@ -529,7 +529,9 @@ def setup_logging(log_level: str, log_file: str | None, *, quiet: bool) -> None:
     """Sets up logging based on parsed arguments."""
     handlers: list[Handler] = []
     if not quiet:
-        handlers.append(logging.StreamHandler())
+        console_handler = logging.StreamHandler()
+        console_handler.addFilter(lambda record: not getattr(record, "skip_console", False))
+        handlers.append(console_handler)
     if log_file:
         handlers.append(logging.FileHandler(log_file, mode="w"))
 

@@ -383,6 +383,9 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
     def set_asr_error(message: str) -> None:
         nonlocal asr_error
         asr_error = message
+        if general_cfg.log_file:
+            # The CLI reports this separately on stderr with any recovery instructions.
+            LOGGER.warning("%s", message, extra={"skip_console": True})
 
     with maybe_live(not general_cfg.quiet and not live_preview_console_active) as live:
         if audio_file_path:

@@ -337,7 +337,8 @@ async def test_async_main_save_recording_enabled(
 
     # Mock the audio stream to avoid requiring real audio hardware
     mock_stream = MagicMock()
-    mock_stream.read.return_value = (b"\x00" * 1024, False)  # Silence audio data
+    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
+    mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\x00" * 1024), False)
 
     with (
         patch("agent_cli.services.asr.wyoming_client_context") as mock_context,

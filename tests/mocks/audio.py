@@ -6,6 +6,8 @@ from typing import Any, Self
 
 import numpy as np
 
+from agent_cli.constants import AUDIO_CHUNK_SIZE
+
 
 class MockSoundDeviceStream:
     """Mock sounddevice stream for testing."""
@@ -18,6 +20,7 @@ class MockSoundDeviceStream:
         self.is_output = kwargs.get("output", False) or isinstance(self, MockOutputStream)
         self.written_data: list[bytes] = []
         self.active = False
+        self.read_available = AUDIO_CHUNK_SIZE
         self._closed = False
 
     def start(self) -> None:

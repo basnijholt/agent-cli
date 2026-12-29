@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -262,33 +263,45 @@ def test_wyoming_error_shows_actionable_detail_at_default_log_level(tmp_path: Pa
     config_file.touch()
     recording = tmp_path / "recording.wav"
     recording.touch()
+    log_file = tmp_path / "transcribe.log"
     error = Error(
         text="This model requires a language code.\nStart with\t`--default-language`. " + "x" * 500,
     )
+    root = logging.getLogger()
+    original_level = root.level
     with (
         patch("agent_cli.agents.transcribe.load_audio_from_file", return_value=b"\x00\x00"),
         patch("agent_cli.services.asr.wyoming_client_context") as connect,
+        patch.object(root, "handlers", []),
     ):
         connect.return_value.__aenter__.return_value = AsyncMock(
             read_event=AsyncMock(return_value=error.event())
         )
-        result = runner.invoke(
-            app,
-            [
-                "transcribe",
-                "--config",
-                str(config_file),
-                "--from-file",
-                str(recording),
-                "--asr-provider",
-                "wyoming",
-            ],
-        )
+        try:
+            result = runner.invoke(
+                app,
+                [
+                    "transcribe",
+                    "--config",
+                    str(config_file),
+                    "--from-file",
+                    str(recording),
+                    "--asr-provider",
+                    "wyoming",
+                    "--log-file",
+                    str(log_file),
+                ],
+            )
+        finally:
+            for handler in root.handlers:
+                handler.close()
+            root.setLevel(original_level)
 
     assert result.exit_code == 1, result.output
     assert "This model requires a language code. Start with `--default-language`." in result.stderr
     assert len(result.stderr.splitlines()) == 1
     assert len(result.stderr) < 300
+    assert result.stderr.strip() in log_file.read_text()
 
 
 @pytest.mark.parametrize(
