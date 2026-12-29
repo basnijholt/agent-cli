@@ -199,6 +199,22 @@ def test_run_retranscribe_uses_transcribe_config_defaults(
     assert kwargs["openai_llm_cfg"].llm_openai_model == "gpt-5-mini"
 
 
+def test_run_retranscribe_reports_asr_failure(tmp_path: Path) -> None:
+    options = DiarizeLiveSessionOptions(last_session=1, retranscribe=True)
+    transcript_path = tmp_path / "transcript.txt"
+    message = "Wyoming ASR server rejected the transcription: Set --default-language."
+    with (
+        patch("agent_cli.agents.diarize_live_session.agent_config.load_config", return_value={}),
+        patch(
+            "agent_cli.agents.transcribe._async_main",
+            AsyncMock(return_value={"asr_error": message}),
+        ),
+        pytest.raises(RuntimeError, match="Set --default-language"),
+    ):
+        run_retranscribe(options, tmp_path / "audio.wav", transcript_path)
+    assert not transcript_path.exists()
+
+
 def test_run_retranscribe_passes_speaker_identity_options(tmp_path: Path) -> None:
     speaker_profiles_file = tmp_path / "speaker-profiles.json"
     options = DiarizeLiveSessionOptions(

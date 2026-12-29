@@ -753,7 +753,7 @@ def run_retranscribe(
 
     transcript = result.get("transcript")
     if not isinstance(transcript, str) or not transcript:
-        msg = "Transcribe returned no transcript."
+        msg = result.get("asr_error") or "Transcribe returned no transcript."
         raise RuntimeError(msg)
 
     if transcript_path.suffix == ".json":

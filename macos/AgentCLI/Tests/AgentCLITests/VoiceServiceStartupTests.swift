@@ -11,18 +11,25 @@ final class VoiceServiceStartupTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("large-v3", forKey: TranscriptionSettings.transcriptionModelKey)
+        let warmUpKey = "_AGENTCLI_WHISPER_MODEL_WARMUP"
+        let ordinaryCommands = [["transcribe", "--from-file", "/fixture.wav"], ["transcribe"],
+                                ["transcribe", "--last-recording", "1"]]
         var installs: [[String]] = []
         var warmUps: [[String]] = []
         let runtime = AgentRuntime(
-            environment: ["AGENTCLI_APP_SUPPORT_DIR": root.path, "SHELL": "/no/such/shell"],
+            environment: ["AGENTCLI_APP_SUPPORT_DIR": root.path, "SHELL": "/no/such/shell", warmUpKey: "inherited"],
             userDefaults: defaults,
-            processRunner: { _, arguments, _ in
+            processRunner: { _, arguments, environment in
                 if arguments.starts(with: ["daemon", "install", "whisper"]) {
+                    XCTAssertNil(environment[warmUpKey])
                     installs.append(arguments)
+                } else if ordinaryCommands.contains(arguments) {
+                    XCTAssertNil(environment[warmUpKey])
                 } else if arguments.contains("--from-file") {
+                    XCTAssertEqual(environment[warmUpKey], "1")
                     warmUps.append(arguments)
                 } else {
-                    XCTFail("Unexpected setup command: \(arguments)")
+                    XCTFail("Unexpected command: \(arguments)")
                 }
                 return CommandResult(exitCode: 0, output: "")
             },
@@ -46,6 +53,9 @@ final class VoiceServiceStartupTests: XCTestCase {
         ])
         XCTAssertEqual(warmUps.count, 2, "Each engine must be prepared once before recording.")
         XCTAssertTrue(warmUps.allSatisfy { $0.contains("wyoming") && $0.contains("10300") })
+        for arguments in ordinaryCommands {
+            XCTAssertEqual(runtime.runAgentCLI(arguments: arguments).exitCode, 0)
+        }
     }
 
     func testUserInstalledVoiceBootstrapOnlyChecksCLIAvailability() throws {
@@ -55,13 +65,15 @@ final class VoiceServiceStartupTests: XCTestCase {
         let defaults = UserDefaults(suiteName: suite)!
         defaults.set(true, forKey: RuntimeSettings.useUserInstalledAgentCLIKey)
         defer { defaults.removePersistentDomain(forName: suite) }
+        let warmUpKey = "_AGENTCLI_WHISPER_MODEL_WARMUP"
         var commands: [[String]] = []
         var phases: [BootstrapPhase] = []
         var connectionChecks = 0
         let runtime = AgentRuntime(
-            environment: ["AGENTCLI_APP_SUPPORT_DIR": root.path, "SHELL": "/no/such/shell"],
+            environment: ["AGENTCLI_APP_SUPPORT_DIR": root.path, "SHELL": "/no/such/shell", warmUpKey: "inherited"],
             userDefaults: defaults,
-            processRunner: { _, arguments, _ in
+            processRunner: { _, arguments, environment in
+                XCTAssertNil(environment[warmUpKey])
                 commands.append(arguments)
                 return CommandResult(exitCode: 0, output: "")
             },

@@ -12,6 +12,7 @@ import pytest
 from agent_cli import config, constants
 from agent_cli.services import asr
 from tests.mocks.audio import MockSoundDeviceStream
+from tests.mocks.wyoming import MockASRClient
 
 
 def create_test_wav_file(filepath: Path, duration_seconds: float = 1.0) -> None:
@@ -367,16 +368,9 @@ async def test_transcribe_live_audio_wyoming_with_save():
         patch("agent_cli.services.asr.wyoming_client_context") as mock_context,
         patch("agent_cli.services.asr.open_audio_stream"),
         patch("agent_cli.services.asr.setup_input_stream"),
-        patch("agent_cli.services.asr.manage_send_receive_tasks") as mock_manage,
         patch("agent_cli.services.asr._send_audio") as mock_send,
     ):
-        # Setup mocks
-        mock_client = AsyncMock()
-        mock_context.return_value.__aenter__.return_value = mock_client
-
-        mock_recv_task = MagicMock()
-        mock_recv_task.result = MagicMock(return_value="test transcript")
-        mock_manage.return_value = (None, mock_recv_task)
+        mock_context.return_value.__aenter__.return_value = MockASRClient("test transcript")
 
         # Call the function with proper config objects
         result = await asr._transcribe_live_audio_wyoming(

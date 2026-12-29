@@ -335,39 +335,50 @@ async def read_audio_stream(
         progress_style: Rich style for progress
 
     """
-    try:
-        seconds_streamed = 0.0
-        while not stop_event.is_set():
-            data, _overflow = await asyncio.to_thread(
-                stream.read,
-                constants.AUDIO_CHUNK_SIZE,
-            )
-            chunk = data.tobytes()
+    seconds_streamed = 0.0
+    while True:
+        stopping = stop_event.is_set()
+        try:
+            # Read only ready frames so cancellation cannot close the stream under a read.
+            frames = min(stream.read_available, constants.AUDIO_CHUNK_SIZE)
+            if not stopping and frames < constants.AUDIO_CHUNK_SIZE:
+                await asyncio.sleep(0.01)
+                continue
+            if not frames:
+                break
+            data, _overflow = stream.read(frames)
+        except Exception:
+            logger.exception("Error reading audio")
+            break
+        chunk = data.tobytes()
 
-            # Handle chunk (sync or async)
-            if asyncio.iscoroutinefunction(chunk_handler):
-                await chunk_handler(chunk)
+        # Handle chunk (sync or async)
+        if asyncio.iscoroutinefunction(chunk_handler):
+            await chunk_handler(chunk)
+        else:
+            chunk_handler(chunk)
+
+        logger.debug("Processed %d byte(s) of audio", len(chunk))
+
+        # On graceful Stop, deliver at most one final chunk without waiting for more frames.
+        if stopping:
+            break
+
+        # Update progress display
+        seconds_streamed += len(chunk) / (constants.AUDIO_RATE * constants.AUDIO_CHANNELS * 2)
+        if live and not quiet:
+            if stop_event.ctrl_c_pressed:
+                msg = f"Ctrl+C pressed. Stopping {progress_message.lower()}..."
+                live.update(Text(msg, style="yellow"))
             else:
-                chunk_handler(chunk)
-
-            logger.debug("Processed %d byte(s) of audio", len(chunk))
-
-            # Update progress display
-            seconds_streamed += len(chunk) / (constants.AUDIO_RATE * constants.AUDIO_CHANNELS * 2)
-            if live and not quiet:
-                if stop_event.ctrl_c_pressed:
-                    msg = f"Ctrl+C pressed. Stopping {progress_message.lower()}..."
-                    live.update(Text(msg, style="yellow"))
-                else:
-                    live.update(
-                        Text(
-                            f"{progress_message}... ({seconds_streamed:.1f}s)",
-                            style=progress_style,
-                        ),
-                    )
-
-    except Exception:
-        logger.exception("Error reading audio")
+                live.update(
+                    Text(
+                        f"{progress_message}... ({seconds_streamed:.1f}s)",
+                        style=progress_style,
+                    ),
+                )
+        # A ready buffer and a fast handler may otherwise never yield to the receiver.
+        await asyncio.sleep(0)
 
 
 def setup_input_stream(

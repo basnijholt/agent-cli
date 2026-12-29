@@ -8,14 +8,14 @@ import logging
 import threading
 from contextlib import suppress
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from wyoming.asr import Transcribe, Transcript, TranscriptChunk
 from wyoming.audio import AudioChunk, AudioStart, AudioStop
 from wyoming.error import Error
 
-from agent_cli import config
+from agent_cli import config, constants
 from agent_cli.services import asr, transcribe_audio_gemini, transcribe_audio_openai
 
 if TYPE_CHECKING:
@@ -239,6 +239,7 @@ async def test_send_audio() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
+    type(stream).read_available = PropertyMock(side_effect=[constants.AUDIO_CHUNK_SIZE, 0])
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     levels: list[bytes] = []
@@ -286,6 +287,7 @@ async def test_send_audio_does_not_wait_for_audio_level_callback() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
+    type(stream).read_available = PropertyMock(side_effect=[constants.AUDIO_CHUNK_SIZE, 0])
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     callback_started = threading.Event()
@@ -352,18 +354,18 @@ async def test_receive_text() -> None:
 
 
 @pytest.mark.asyncio
-async def test_receive_transcript_logs_server_error(caplog: pytest.LogCaptureFixture) -> None:
-    """A Wyoming error is terminal and should not be mistaken for a lost connection."""
+@pytest.mark.parametrize("text", ["  ", None])
+async def test_receive_transcript_uses_server_error_code_when_text_missing(
+    text: str | None,
+) -> None:
+    """A Wyoming error without text should still surface its code."""
     client = AsyncMock()
-    client.read_event.side_effect = [Error(text="Unsupported language").event(), None]
+    client.read_event.side_effect = [Error(text=text, code="unsupported-language").event(), None]
 
-    assert await asr._receive_transcript(client, logging.getLogger(__name__)) == ""
-    assert (
-        __name__,
-        logging.ERROR,
-        "ASR server error: Unsupported language",
-    ) in caplog.record_tuples
-    assert "Connection to ASR server lost." not in caplog.text
+    with pytest.raises(
+        asr._WyomingASRError, match="rejected the transcription: unsupported-language"
+    ):
+        await asr._receive_transcript(client, logging.getLogger(__name__))
 
 
 def test_create_transcriber():
