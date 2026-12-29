@@ -83,16 +83,6 @@ def _limit_send_buffers(monkeypatch: pytest.MonkeyPatch) -> list[asyncio.StreamW
     return writers
 
 
-def _one_chunk(monkeypatch: pytest.MonkeyPatch, stop: InteractiveStopEvent, pcm: bytes) -> None:
-    def read(_frames: int) -> tuple[array, bool]:
-        stream.read_available = 0
-        stop.set()
-        return array("b", pcm), False
-
-    stream = Mock(read=read, read_available=constants.AUDIO_CHUNK_SIZE)
-    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(stream)))
-
-
 def test_peer_close_does_not_leave_mic_read_blocked(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -156,10 +146,20 @@ async def test_stalled_upload_closes_transport_and_preserves_pcm(
     writers = _limit_send_buffers(monkeypatch)
     monkeypatch.setattr(asr, "_WYOMING_IO_TIMEOUT", 0.15)
     monkeypatch.setattr(asr, "_get_transcriptions_dir", lambda: tmp_path)
-    pcm = b"\x01\x02" * (2**20)
-    stop = InteractiveStopEvent()
+    pcm = b"\x01\x02" * (128 * 1024)
+    samples = array("b", pcm)
+    chunks_read = 0
 
-    _one_chunk(monkeypatch, stop, pcm)
+    def read(_frames: int) -> tuple[array, bool]:
+        nonlocal chunks_read
+        chunks_read += 1
+        # Keep feeding TCP until it blocks, but cap PCM at 16 MiB on regression.
+        if chunks_read == 64:
+            stream.read_available = 0
+        return samples, False
+
+    stream = Mock(read=read, read_available=constants.AUDIO_CHUNK_SIZE)
+    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(stream)))
     errors: list[str] = []
     async with _peer() as cfg:
         task = asyncio.create_task(
@@ -167,7 +167,7 @@ async def test_stalled_upload_closes_transport_and_preserves_pcm(
                 audio_input_cfg=config.AudioInput(),
                 wyoming_asr_cfg=cfg,
                 logger=logging.getLogger(__name__),
-                stop_event=stop,
+                stop_event=InteractiveStopEvent(),
                 live=MagicMock(),
                 quiet=True,
                 error_callback=errors.append,
@@ -176,7 +176,10 @@ async def test_stalled_upload_closes_transport_and_preserves_pcm(
         try:
             if cancel:
                 async with asyncio.timeout(1):
-                    while not writers or not writers[0].transport.get_write_buffer_size():  # noqa: ASYNC110
+                    while not writers or (  # noqa: ASYNC110
+                        writers[0].transport.get_write_buffer_size()
+                        <= writers[0].transport.get_write_buffer_limits()[1]
+                    ):
                         await asyncio.sleep(0.001)
                 task.cancel()
             done, _ = await asyncio.wait({task}, timeout=1)
@@ -189,13 +192,14 @@ async def test_stalled_upload_closes_transport_and_preserves_pcm(
                 assert task.result() is None
                 assert "timed out sending audio-chunk" in errors[0]
         finally:
+            task.cancel()
             for writer in writers:
                 writer.transport.abort()
             await asyncio.gather(task, return_exceptions=True)
 
     (recording,) = tmp_path.glob("recording_*.wav")  # noqa: ASYNC240
     with wave.open(str(recording), "rb") as wav:
-        assert wav.readframes(wav.getnframes()) == pcm
+        assert wav.readframes(wav.getnframes()) == pcm * chunks_read
 
 
 @pytest.mark.asyncio
