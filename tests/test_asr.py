@@ -8,7 +8,7 @@ import logging
 import threading
 from contextlib import suppress
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from wyoming.asr import Transcribe, Transcript, TranscriptChunk
@@ -239,7 +239,7 @@ async def test_send_audio() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
-    stream.read_available = constants.AUDIO_CHUNK_SIZE
+    type(stream).read_available = PropertyMock(side_effect=[constants.AUDIO_CHUNK_SIZE, 0])
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     levels: list[bytes] = []
@@ -287,7 +287,7 @@ async def test_send_audio_does_not_wait_for_audio_level_callback() -> None:
 
     mock_data = MagicMock()
     mock_data.tobytes.return_value = b"fake_audio_chunk"
-    stream.read_available = constants.AUDIO_CHUNK_SIZE
+    type(stream).read_available = PropertyMock(side_effect=[constants.AUDIO_CHUNK_SIZE, 0])
     stream.read.return_value = (mock_data, False)
     logger = MagicMock()
     callback_started = threading.Event()

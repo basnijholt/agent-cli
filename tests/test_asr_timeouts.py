@@ -85,6 +85,7 @@ def _limit_send_buffers(monkeypatch: pytest.MonkeyPatch) -> list[asyncio.StreamW
 
 def _one_chunk(monkeypatch: pytest.MonkeyPatch, stop: InteractiveStopEvent, pcm: bytes) -> None:
     def read(_frames: int) -> tuple[array, bool]:
+        stream.read_available = 0
         stop.set()
         return array("b", pcm), False
 
@@ -228,14 +229,23 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
     *,
     save: bool,
 ) -> None:
-    """The CLI reports the stalled AudioStop and only offers recovery if a WAV exists."""
+    """Stop during a partial chunk sends it and saves it for retry before a stalled AudioStop."""
     # Even a peer returning text early cannot mask a send failure.
     client = MagicMock(read_event=AsyncMock(return_value=Transcript(text="recovered").event()))
-    pcm = b"\x01\x02" * 8
+    frames = constants.AUDIO_CHUNK_SIZE - 64
+    pcm = b"\x01\x02" * frames
     clips: list[bytes] = []
     stop = InteractiveStopEvent()
 
-    _one_chunk(monkeypatch, stop, pcm)
+    def available() -> int:
+        if not stop.is_set():
+            asyncio.get_running_loop().call_soon(stop.set)
+        return frames
+
+    stream = Mock()
+    type(stream).read_available = PropertyMock(side_effect=available)
+    stream.read.return_value = (array("b", pcm), False)
+    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(stream)))
 
     async def write(event: Event) -> None:
         if AudioChunk.is_type(event.type):
@@ -275,6 +285,8 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
         "wyoming",
     ]
     result = runner.invoke(app, [*args, "--save-recording" if save else "--no-save-recording"])
+    assert clips == [pcm]
+    stream.read.assert_called_once_with(frames)
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "Wyoming ASR timed out sending audio-stop." in result.stderr
@@ -286,6 +298,7 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
         retry = runner.invoke(app, [*args, "--last-recording", "1"])
         assert retry.exit_code == 0, retry.output
         assert retry.stdout.strip() == "recovered"
+        # Recovery must upload the same PCM from the saved WAV.
         assert clips == [pcm, pcm]
 
 

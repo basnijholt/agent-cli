@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import wave
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, PropertyMock, patch
 
 import pytest
 from wyoming.asr import Transcript
@@ -337,7 +337,7 @@ async def test_async_main_save_recording_enabled(
 
     # Mock the audio stream to avoid requiring real audio hardware
     mock_stream = MagicMock()
-    mock_stream.read_available = constants.AUDIO_CHUNK_SIZE
+    type(mock_stream).read_available = PropertyMock(side_effect=[constants.AUDIO_CHUNK_SIZE, 0])
     mock_stream.read.return_value = (MagicMock(tobytes=lambda: b"\x00" * 1024), False)
 
     with (
