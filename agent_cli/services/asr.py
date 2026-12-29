@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
+from textwrap import shorten
 from typing import TYPE_CHECKING
 
 from agent_cli import constants
@@ -58,13 +59,24 @@ async def _write_wyoming_asr_event(client: AsyncClient, event: Event) -> None:
         raise TimeoutError(msg) from exc
 
 
-def _start_result_deadline(timeout: asyncio.Timeout, pcm_bytes: int) -> None:
-    """Allow one second per second of PCM, plus a fixed floor, after AudioStop."""
+async def _stop_wyoming_asr(
+    client: AsyncClient,
+    logger: logging.Logger,
+    result_timeout: asyncio.Timeout | None,
+    pcm_bytes: int,
+) -> None:
+    """Send AudioStop, then allow one second per second of PCM plus a fixed floor."""
+    from wyoming.audio import AudioStop  # noqa: PLC0415
+
+    await _write_wyoming_asr_event(client, AudioStop().event())
+    logger.debug("Sent AudioStop")
+    if result_timeout is None:
+        return
     bytes_per_second = (
         constants.AUDIO_RATE * constants.AUDIO_CHANNELS * constants.AUDIO_FORMAT_WIDTH
     )
     deadline = asyncio.get_running_loop().time() + _WYOMING_RESULT_TIMEOUT
-    timeout.reschedule(deadline + pcm_bytes / bytes_per_second)
+    result_timeout.reschedule(deadline + pcm_bytes / bytes_per_second)
 
 
 def _report_wyoming_asr_failure(
@@ -486,7 +498,7 @@ async def _send_audio(
     result_timeout: asyncio.Timeout | None = None,
 ) -> None:
     """Read from mic and send to Wyoming server."""
-    from wyoming.audio import AudioChunk, AudioStop  # noqa: PLC0415
+    from wyoming.audio import AudioChunk  # noqa: PLC0415
 
     await _start_wyoming_asr(client, initial_prompt)
 
@@ -534,10 +546,7 @@ async def _send_audio(
                 if saved_path and recording_path_callback:
                     recording_path_callback(saved_path)
 
-        await _write_wyoming_asr_event(client, AudioStop().event())
-        logger.debug("Sent AudioStop")
-        if result_timeout is not None:
-            _start_result_deadline(result_timeout, pcm_bytes)
+        await _stop_wyoming_asr(client, logger, result_timeout, pcm_bytes)
     finally:
         await _finish_audio_level_callbacks(pending_audio_level_tasks)
 
@@ -586,8 +595,17 @@ async def _receive_transcript(
             return transcript_text
         if Error.is_type(event.type):
             error = Error.from_event(event)
-            logger.debug("ASR server error: %s", error.text or error.code or "unknown error")
-            msg = "Wyoming ASR server rejected the transcription."
+            detail = (error.text or "").strip() or error.code or ""
+            detail = shorten(
+                "".join(char if char.isprintable() else " " for char in detail),
+                width=240,
+                placeholder="...",
+            )
+            msg = (
+                f"Wyoming ASR server rejected the transcription: {detail}"
+                if detail
+                else "Wyoming ASR server rejected the transcription."
+            )
             raise _WyomingASRError(msg)
         if TranscriptChunk.is_type(event.type):
             chunk = TranscriptChunk.from_event(event)
@@ -679,7 +697,7 @@ async def _transcribe_recorded_audio_wyoming(
     **_kwargs: object,
 ) -> str:
     """Process pre-recorded audio data with Wyoming ASR server."""
-    from wyoming.audio import AudioChunk, AudioStop  # noqa: PLC0415
+    from wyoming.audio import AudioChunk  # noqa: PLC0415
 
     result_timeout = asyncio.timeout(None)
     try:
@@ -707,10 +725,7 @@ async def _transcribe_recorded_audio_wyoming(
                 )
                 logger.debug("Sent %d byte(s) of audio", len(chunk))
 
-            await _write_wyoming_asr_event(client, AudioStop().event())
-            logger.debug("Sent AudioStop")
-
-            _start_result_deadline(result_timeout, len(audio_data))
+            await _stop_wyoming_asr(client, logger, result_timeout, len(audio_data))
             return await _receive_transcript(client, logger)
     except Exception as exc:
         _report_wyoming_asr_failure(exc, logger, error_callback, result_timeout)

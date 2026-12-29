@@ -574,9 +574,17 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
                 live=live,
                 context=combined_context,
             )
-            if general_cfg.clipboard and not (processed_transcript or "").strip():
-                # Keep the raw speech recoverable if cleanup overwrote it with blank text.
-                pyperclip.copy(transcript)
+            result = TranscriptResult(
+                raw_transcript=transcript,
+                transcript=processed_transcript,
+                llm_enabled=True,
+            )
+            if not (processed_transcript or "").strip():
+                if saved_recording_path is not None:
+                    result["saved_recording_path"] = saved_recording_path
+                if general_cfg.clipboard:
+                    # Keep the raw speech recoverable if cleanup overwrote it with blank text.
+                    pyperclip.copy(transcript)
 
             # Log transcription if requested
             if transcription_log:
@@ -587,11 +595,7 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
                     processed_transcript=processed_transcript,
                     model_info=model_info,
                 )
-            return TranscriptResult(
-                raw_transcript=transcript,
-                transcript=processed_transcript,
-                llm_enabled=True,
-            )
+            return result
 
     # When not using LLM, show transcript in output panel for consistency
     if transcript:
@@ -637,15 +641,21 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
 def _require_transcript(result: TranscriptResult, provider: str) -> None:
     """Do not report successful dictation when the backend produced no text."""
     if not (result.get("transcript") or "").strip():
-        if result.get("raw_transcript"):
-            message = "LLM cleanup returned no text. Retry with --no-llm to use the raw transcript."
+        recording = result.get("saved_recording_path")
+        cleanup_failed = bool(result.get("raw_transcript"))
+        if cleanup_failed:
+            message = "LLM cleanup returned no text."
+            if not recording:
+                message += " Retry with --no-llm to use the raw transcript."
         else:
             message = result.get("asr_error") or (
                 f"No transcript returned by {provider}. Check the microphone and ASR server."
             )
-        if recording := result.get("saved_recording_path"):
+        if recording:
+            retry_flags = " --no-llm" if cleanup_failed else ""
             message += (
-                f" Saved WAV: {recording}. Retry with agent-cli transcribe --last-recording 1."
+                f" Saved WAV: {recording}. Retry with agent-cli transcribe --last-recording 1"
+                f"{retry_flags}."
             )
         typer.echo(message, err=True)
         raise typer.Exit(1)

@@ -7,16 +7,16 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from typer.testing import CliRunner
+from wyoming.error import Error
 
 from agent_cli.cli import app
 from agent_cli.core import process
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
-
-    import pytest
 
 runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
 
@@ -254,6 +254,97 @@ def test_empty_file_transcription_fails(tmp_path: Path) -> None:
         result = runner.invoke(app, ["transcribe", "--from-file", str(recording), "--quiet"])
     assert result.exit_code != 0
     assert "No transcript" in result.output
+
+
+def test_wyoming_error_shows_actionable_detail_at_default_log_level(tmp_path: Path) -> None:
+    """The server's language configuration hint should be visible without debug logging."""
+    config_file = tmp_path / "config.toml"
+    config_file.touch()
+    recording = tmp_path / "recording.wav"
+    recording.touch()
+    error = Error(
+        text="This model requires a language code.\nStart with\t`--default-language`. " + "x" * 500,
+    )
+    with (
+        patch("agent_cli.agents.transcribe.load_audio_from_file", return_value=b"\x00\x00"),
+        patch("agent_cli.services.asr.wyoming_client_context") as connect,
+    ):
+        connect.return_value.__aenter__.return_value = AsyncMock(
+            read_event=AsyncMock(return_value=error.event())
+        )
+        result = runner.invoke(
+            app,
+            [
+                "transcribe",
+                "--config",
+                str(config_file),
+                "--from-file",
+                str(recording),
+                "--asr-provider",
+                "wyoming",
+            ],
+        )
+
+    assert result.exit_code == 1, result.output
+    assert "This model requires a language code. Start with `--default-language`." in result.stderr
+    assert len(result.stderr.splitlines()) == 1
+    assert len(result.stderr) < 300
+
+
+@pytest.mark.parametrize(
+    ("processed", "save"), [(" \n", True), (" \n", False), ("Cleaned text.", True)]
+)
+def test_json_llm_cleanup_recovery(
+    tmp_path: Path,
+    processed: str,
+    *,
+    save: bool,
+) -> None:
+    """A blank cleanup offers recovery from the saved WAV without changing successful JSON."""
+    config_file = tmp_path / "config.toml"
+    config_file.touch()
+    recording = tmp_path / "recording.wav"
+
+    async def transcribe(
+        *, recording_path_callback: Callable[[Path], None], save_recording: bool, **_kwargs: object
+    ) -> str:
+        if save_recording:
+            recording.touch()
+            recording_path_callback(recording)
+        return "raw text"
+
+    with (
+        patch("agent_cli.agents.transcribe.asr.create_transcriber", return_value=transcribe),
+        patch("agent_cli.agents.transcribe.process.pid_file_context"),
+        patch("agent_cli.agents.transcribe.setup_devices", return_value=(0, "mic", None)),
+        patch("agent_cli.agents.transcribe.process_and_update_clipboard", return_value=processed),
+    ):
+        result = runner.invoke(
+            app,
+            [
+                "transcribe",
+                "--config",
+                str(config_file),
+                "--json",
+                "--llm",
+                "--save-recording" if save else "--no-save-recording",
+            ],
+        )
+
+    if processed.strip():
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.stdout) == {
+            "raw_transcript": "raw text",
+            "transcript": processed,
+            "llm_enabled": True,
+        }
+    else:
+        assert result.exit_code == 1, result.output
+        assert not result.stdout
+        assert "LLM cleanup returned no text." in result.stderr
+        assert "--no-llm" in result.stderr
+        assert (f"Saved WAV: {recording}" in result.stderr) is save
+        assert ("agent-cli transcribe --last-recording 1 --no-llm" in result.stderr) is save
 
 
 def test_empty_llm_cleanup_retains_raw_transcript() -> None:

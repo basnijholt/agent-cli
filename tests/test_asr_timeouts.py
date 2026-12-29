@@ -201,6 +201,8 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
 
     monkeypatch.setattr(asr, "wyoming_client_context", connect)
     monkeypatch.setattr(asr, "_WYOMING_IO_TIMEOUT", 0.1)
+    # A shorter result budget must not fire during the AudioStop write.
+    monkeypatch.setattr(asr, "_WYOMING_RESULT_TIMEOUT", 0.05)
     monkeypatch.setattr(asr, "_get_transcriptions_dir", lambda: tmp_path)
     monkeypatch.setattr(process, "PID_DIR", tmp_path)
     monkeypatch.setattr(
