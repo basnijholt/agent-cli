@@ -323,11 +323,12 @@ def test_quiet_stop_timeout_can_retry_saved_recording(
     assert result.exit_code == 1, result.output
     assert not result.stdout
     assert "Wyoming ASR timed out sending audio-stop." in result.stderr
-    assert ("agent-cli transcribe --last-recording 1" in result.stderr) is save
+    assert str(tmp_path) not in result.stderr
+    hint = "Recording saved. Retry with agent-cli transcribe --last-recording 1."
+    assert (hint in result.stderr) is save
     recordings = list(tmp_path.glob("recording_*.wav"))
     assert len(recordings) == int(save)
     if recordings:
-        assert f"Saved WAV: {recordings[0]}" in result.stderr
         retry = runner.invoke(app, [*args, "--last-recording", "1"])
         assert retry.exit_code == 0, retry.output
         assert retry.stdout.strip() == "recovered"

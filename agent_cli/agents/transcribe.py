@@ -657,7 +657,7 @@ def _require_transcript(result: TranscriptResult, provider: str) -> None:
         if recording:
             retry_flags = " --no-llm" if cleanup_failed else ""
             message += (
-                f" Saved WAV: {recording}. Retry with agent-cli transcribe --last-recording 1"
+                " Recording saved. Retry with agent-cli transcribe --last-recording 1"
                 f"{retry_flags}."
             )
         typer.echo(message, err=True)

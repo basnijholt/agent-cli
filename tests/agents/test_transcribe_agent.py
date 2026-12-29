@@ -356,8 +356,9 @@ def test_json_llm_cleanup_recovery(
         assert not result.stdout
         assert "LLM cleanup returned no text." in result.stderr
         assert "--no-llm" in result.stderr
-        assert (f"Saved WAV: {recording}" in result.stderr) is save
-        assert ("agent-cli transcribe --last-recording 1 --no-llm" in result.stderr) is save
+        assert str(tmp_path) not in result.stderr
+        hint = "Recording saved. Retry with agent-cli transcribe --last-recording 1 --no-llm."
+        assert (hint in result.stderr) is save
 
 
 def test_empty_llm_cleanup_retains_raw_transcript() -> None:
