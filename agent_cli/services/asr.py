@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
 _WYOMING_IO_TIMEOUT = 10.0
 _WYOMING_RESULT_TIMEOUT = 30.0
+_WYOMING_MODEL_WARMUP_TIMEOUT = 600.0  # First use may download and load the model.
 
 
 class _WyomingASRError(RuntimeError):
@@ -64,6 +65,8 @@ async def _stop_wyoming_asr(
     logger: logging.Logger,
     result_timeout: asyncio.Timeout | None,
     pcm_bytes: int,
+    *,
+    model_warmup: bool = False,
 ) -> None:
     """Send AudioStop, then allow one second per second of PCM plus a fixed floor."""
     from wyoming.audio import AudioStop  # noqa: PLC0415
@@ -75,7 +78,8 @@ async def _stop_wyoming_asr(
     bytes_per_second = (
         constants.AUDIO_RATE * constants.AUDIO_CHANNELS * constants.AUDIO_FORMAT_WIDTH
     )
-    deadline = asyncio.get_running_loop().time() + _WYOMING_RESULT_TIMEOUT
+    budget = _WYOMING_MODEL_WARMUP_TIMEOUT if model_warmup else _WYOMING_RESULT_TIMEOUT
+    deadline = asyncio.get_running_loop().time() + budget
     result_timeout.reschedule(deadline + pcm_bytes / bytes_per_second)
 
 
@@ -695,6 +699,7 @@ async def _transcribe_recorded_audio_wyoming(
     quiet: bool = False,
     extra_instructions: str | None = None,
     error_callback: Callable[[str], None] | None = None,
+    model_warmup: bool = False,
     **_kwargs: object,
 ) -> str:
     """Process pre-recorded audio data with Wyoming ASR server."""
@@ -726,7 +731,9 @@ async def _transcribe_recorded_audio_wyoming(
                 )
                 logger.debug("Sent %d byte(s) of audio", len(chunk))
 
-            await _stop_wyoming_asr(client, logger, result_timeout, len(audio_data))
+            await _stop_wyoming_asr(
+                client, logger, result_timeout, len(audio_data), model_warmup=model_warmup
+            )
             return await _receive_transcript(client, logger)
     except Exception as exc:
         _report_wyoming_asr_failure(exc, logger, error_callback, result_timeout)

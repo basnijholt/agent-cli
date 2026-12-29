@@ -254,6 +254,72 @@ def isolated_root_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         root.setLevel(original_level)
 
 
+@pytest.mark.parametrize(
+    ("source", "warmup", "delay", "expected"),
+    [
+        ("--from-file", False, 0.45, ""),
+        ("--from-file", True, 0.45, "ready"),
+        ("--last-recording", True, 0.45, ""),
+        ("--from-file", True, 1.5, ""),
+    ],
+    ids=["ordinary-file", "warmup", "recovery", "stalled-warmup"],
+)
+@pytest.mark.usefixtures("isolated_root_logging")
+def test_delayed_file_transcript_only_waits_longer_for_model_warmup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    delay: float,
+    expected: str,
+    *,
+    warmup: bool,
+) -> None:
+    """Only model warm-up can wait beyond the regular result deadline, and it is still bounded."""
+    monkeypatch.setattr(asr, "_WYOMING_RESULT_TIMEOUT", 0.05)
+    monkeypatch.setattr(asr, "_WYOMING_MODEL_WARMUP_TIMEOUT", 0.5, raising=False)
+    if warmup:
+        monkeypatch.setenv("_AGENTCLI_WHISPER_MODEL_WARMUP", "1")
+    else:
+        monkeypatch.delenv("_AGENTCLI_WHISPER_MODEL_WARMUP", raising=False)
+
+    async def read_event() -> Event:
+        await asyncio.sleep(delay)
+        return Transcript(text="ready").event()
+
+    client = MagicMock(write_event=AsyncMock(), read_event=read_event)
+    connect = MagicMock()
+    connect.return_value.__aenter__.return_value = client
+    monkeypatch.setattr(asr, "wyoming_client_context", connect)
+    monkeypatch.setattr(asr, "_get_transcriptions_dir", lambda: tmp_path)
+    config_file = tmp_path / "config.toml"
+    config_file.touch()
+    recording = tmp_path / "recording_20261228_000000.wav"
+    with wave.open(str(recording), "wb") as wav:
+        wav.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+        wav.writeframes(b"\x00\x00" * 4000)
+    result = CliRunner().invoke(
+        app,
+        [
+            "transcribe",
+            "--config",
+            str(config_file),
+            "--quiet",
+            "--no-llm",
+            "--no-clipboard",
+            "--asr-provider",
+            "wyoming",
+            source,
+            str(recording) if source == "--from-file" else "1",
+        ],
+    )
+    assert result.exit_code == (0 if expected else 1), result.output
+    assert result.stdout.strip() == expected
+    if expected:
+        assert not result.stderr
+    else:
+        assert "Wyoming ASR timed out waiting for the final transcript." in result.stderr
+
+
 @pytest.mark.parametrize("save", [True, False])
 @pytest.mark.usefixtures("isolated_root_logging")
 def test_quiet_stop_timeout_can_retry_saved_recording(

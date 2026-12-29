@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import platform
 import time
 from contextlib import suppress
@@ -360,6 +361,7 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
     transcription_log: Path | None,
     # Optional parameters for file-based transcription
     audio_file_path: Path | None = None,
+    model_warmup: bool = False,
     save_recording: bool = True,
     process_name: str | None = None,
     diarization_cfg: config.Diarization | None = None,
@@ -442,6 +444,7 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
                     quiet=general_cfg.quiet,
                     extra_instructions=extra_instructions,
                     error_callback=set_asr_error,
+                    model_warmup=model_warmup,
                 )
             else:
                 msg = f"Unsupported ASR provider: {provider_cfg.asr_provider}"
@@ -914,6 +917,8 @@ def transcribe(  # noqa: PLR0912, PLR0911, PLR0915, C901
             result = asyncio.run(
                 _async_main(
                     audio_file_path=audio_file_path,
+                    model_warmup=from_file is not None
+                    and os.getenv("_AGENTCLI_WHISPER_MODEL_WARMUP") == "1",
                     extra_instructions=extra_instructions,
                     provider_cfg=provider_cfg,
                     general_cfg=general_cfg,

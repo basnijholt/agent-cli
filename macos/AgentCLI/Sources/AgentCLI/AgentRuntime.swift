@@ -76,6 +76,7 @@ struct AgentRuntime {
     private static let bundledWheelsRelativePath = "Contents/Resources/wheels"
     private static let appSupportDisplayName = "Application Support"
     private static let fallbackPackageSource = "agent-cli"
+    private static let whisperModelWarmUpEnvironmentKey = "_AGENTCLI_WHISPER_MODEL_WARMUP"
     private static let bootstrapQueue = DispatchQueue(label: "lt.nijho.agent-cli.bootstrap")
     // Access only on bootstrapQueue. Never persist readiness across app launches.
     private static var preparedModelIdentity: String?
@@ -129,7 +130,9 @@ struct AgentRuntime {
         whisperReadyTimeout: TimeInterval = 180,
         voiceServiceLogURL: URL? = nil
     ) {
-        self.baseEnvironment = environment
+        var baseEnvironment = environment
+        baseEnvironment.removeValue(forKey: Self.whisperModelWarmUpEnvironmentKey)
+        self.baseEnvironment = baseEnvironment
         self.userDefaults = userDefaults
         self.processRunner = processRunner
         self.localhostConnector = localhostConnector
@@ -584,7 +587,7 @@ struct AgentRuntime {
             )
         }
 
-        let result = runAgentCLI(arguments: [
+        let result = executeAgentCLI(arguments: [
             "transcribe",
             "--from-file",
             warmUpAudioURL.path,
@@ -597,7 +600,7 @@ struct AgentRuntime {
             "--no-llm",
             "--no-clipboard",
             "--quiet"
-        ])
+        ], warmingWhisperModel: true)
         guard result.exitCode == 0 else {
             return result
         }
@@ -868,11 +871,15 @@ struct AgentRuntime {
         return executeAgentCLI(arguments: arguments)
     }
 
-    private func executeAgentCLI(arguments: [String]) -> CommandResult {
-        processRunner(
+    private func executeAgentCLI(arguments: [String], warmingWhisperModel: Bool = false) -> CommandResult {
+        var environment = commandEnvironment()
+        if warmingWhisperModel {
+            environment[Self.whisperModelWarmUpEnvironmentKey] = "1"
+        }
+        return processRunner(
             agentCLIExecutableURL,
             agentCLIProcessArguments(arguments),
-            commandEnvironment()
+            environment
         )
     }
 
