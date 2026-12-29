@@ -26,7 +26,7 @@ from agent_cli.core.utils import InteractiveStopEvent
 from agent_cli.services import asr
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
     from pathlib import Path
 
     from wyoming.event import Event
@@ -242,7 +242,20 @@ async def test_preview_timeout_stays_off_stderr(
     assert all(record.levelno < logging.WARNING for record in caplog.records)
 
 
+@pytest.fixture
+def isolated_root_logging(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Give the in-process CLI the same root logging state as a fresh process."""
+    root = logging.getLogger()
+    original_level = root.level
+    monkeypatch.setattr(root, "handlers", [])
+    try:
+        yield
+    finally:
+        root.setLevel(original_level)
+
+
 @pytest.mark.parametrize("save", [True, False])
+@pytest.mark.usefixtures("isolated_root_logging")
 def test_quiet_stop_timeout_can_retry_saved_recording(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
