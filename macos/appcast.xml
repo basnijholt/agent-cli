@@ -5,6 +5,27 @@
         <link>https://github.com/basnijholt/agent-cli</link>
         <description>Signed Agent CLI macOS app updates.</description>
         <item>
+            <title>0.113.1</title>
+            <pubDate>Tue, 29 Dec 2026 07:47:00 +0000</pubDate>
+            <link>https://github.com/basnijholt/agent-cli</link>
+            <sparkle:version>223</sparkle:version>
+            <sparkle:shortVersionString>0.113.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Fixes
+
+- Wyoming transcription now times out if the connection, audio upload, or final response stalls, without limiting how long you can record. (#697)
+  When recording history is enabled, Agent CLI saves the audio before waiting for the result and shows how to retry with `agent-cli transcribe --last-recording 1` if transcription fails.
+
+## Maintenance
+
+- Update GitHub Actions dependencies. (#685, #686, #687, #695, #696)
+
+**Full changelog:** https://github.com/basnijholt/agent-cli/compare/v0.113.0...v0.113.1
+]]></description>
+            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.113.1/AgentCLI.zip" length="17050366" type="application/octet-stream" sparkle:edSignature="WaDr8H0QBSh55qq4Qv4m7ZvDpjS3ZKe+OHsm9sU0PA8m32s6n75ieZz8ZFdKsWkbPU1d1ZI4T9DvUYqn1wZODA=="/>
+        </item>
+        <item>
             <title>0.113.0</title>
             <pubDate>Fri, 11 Dec 2026 03:32:13 +0000</pubDate>
             <link>https://github.com/basnijholt/agent-cli</link>
@@ -194,24 +215,6 @@ The first Qwen recording requires a model download and setup. No separate CLI in
 
 ]]></description>
             <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.108.4/AgentCLI.zip" length="19084206" type="application/octet-stream" sparkle:edSignature="l5DJ5z8Ysp4LfcV/Egni6OKbsQbZGsXOg/xln79S2+tp+i8ZmzZOSYeiAr1fPH601X9H7QxBRqNjiRIp8RDLCw=="/>
-        </item>
-        <item>
-            <title>0.108.3</title>
-            <pubDate>Mon, 28 Sep 2026 00:15:28 +0000</pubDate>
-            <link>https://github.com/basnijholt/agent-cli</link>
-            <sparkle:version>213</sparkle:version>
-            <sparkle:shortVersionString>0.108.3</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[## Fixes
-
-- Bundle a macOS uninstall helper so package managers can clean up the app's Whisper service without embedding custom logic.
-- Preserve services managed by the standalone CLI or another app copy. Cleanup stops safely if service ownership cannot be confirmed or launchd returns an error.
-
-The helper is included in the signed macOS app at `Contents/Resources/uninstall.sh`. It leaves preferences and downloaded models intact.
-
-]]></description>
-            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.108.3/AgentCLI.zip" length="19071039" type="application/octet-stream" sparkle:edSignature="Js/Rmv6borDKG7C4UyzsGBzi26mTAPTteb2xWfrw5c+KxOVJyIy9/OldZbkujKVMeMOrC1tse/r+aPj784sFDQ=="/>
         </item>
     </channel>
 </rss>
