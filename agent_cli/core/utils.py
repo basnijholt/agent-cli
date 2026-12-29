@@ -560,14 +560,14 @@ async def manage_send_receive_tasks(
     send_task = asyncio.create_task(send_task_coro)
     recv_task = asyncio.create_task(receive_task_coro)
 
-    _done, pending = await asyncio.wait(
-        [send_task, recv_task],
-        return_when=return_when,
-    )
-
-    # Cancel any pending tasks
-    for task in pending:
-        task.cancel()
+    tasks = (send_task, recv_task)
+    try:
+        await asyncio.wait(tasks, return_when=return_when)
+    finally:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     return send_task, recv_task
 

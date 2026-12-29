@@ -1,0 +1,269 @@
+"""Regression tests for Wyoming peers that stop making progress."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+import wave
+from array import array
+from contextlib import asynccontextmanager, nullcontext
+from typing import TYPE_CHECKING, Any, cast
+from unittest.mock import AsyncMock, MagicMock, Mock
+
+import pytest
+from typer.testing import CliRunner
+from wyoming.asr import Transcript
+from wyoming.audio import AudioChunk, AudioStop
+from wyoming.client import AsyncTcpClient
+from wyoming.event import async_read_event, async_write_event
+
+from agent_cli import config
+from agent_cli.cli import app
+from agent_cli.core import process
+from agent_cli.core.utils import InteractiveStopEvent
+from agent_cli.services import asr
+
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine
+    from pathlib import Path
+
+    from wyoming.event import Event
+
+
+@asynccontextmanager
+async def _peer(
+    handler: Callable[[asyncio.StreamReader, asyncio.StreamWriter], Coroutine[Any, Any, None]]
+    | None = None,
+) -> AsyncIterator[config.WyomingASR]:
+    """Run a loopback peer, including cleanup if the client regresses and hangs."""
+    writers: list[asyncio.StreamWriter] = []
+    tasks: list[asyncio.Task[None]] = []
+
+    def connected(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        writers.append(writer)
+        if handler is None:
+            _stall_reads(writer)
+        else:
+            tasks.append(asyncio.create_task(handler(reader, writer)))
+
+    server = await asyncio.start_server(connected, "127.0.0.1", 0)
+    async with server:
+        try:
+            yield config.WyomingASR(
+                asr_wyoming_ip="127.0.0.1",
+                asr_wyoming_port=server.sockets[0].getsockname()[1],
+            )
+        finally:
+            for writer in writers:
+                writer.transport.abort()
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _stall_reads(writer: asyncio.StreamWriter) -> None:
+    writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    cast("asyncio.Transport", writer.transport).pause_reading()
+
+
+def _limit_send_buffers(monkeypatch: pytest.MonkeyPatch) -> list[asyncio.StreamWriter]:
+    writers: list[asyncio.StreamWriter] = []
+    connect = AsyncTcpClient.connect
+
+    async def connect_with_small_buffer(client: AsyncTcpClient) -> None:
+        await connect(client)
+        writer = client._writer
+        assert writer is not None
+        writers.append(writer)
+        writer.get_extra_info("socket").setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+
+    monkeypatch.setattr(AsyncTcpClient, "connect", connect_with_small_buffer)
+    return writers
+
+
+def _one_chunk(monkeypatch: pytest.MonkeyPatch, stop: InteractiveStopEvent, pcm: bytes) -> None:
+    def read(_frames: int) -> tuple[array, bool]:
+        stop.set()
+        return array("b", pcm), False
+
+    monkeypatch.setattr(asr, "open_audio_stream", Mock(return_value=nullcontext(Mock(read=read))))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_stalled_upload_closes_transport_and_preserves_pcm(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    cancel: bool,
+) -> None:
+    """A real Wyoming write buffered to a non-reading TCP peer must not hang disconnect."""
+    writers = _limit_send_buffers(monkeypatch)
+    monkeypatch.setattr(asr, "_WYOMING_IO_TIMEOUT", 0.15)
+    monkeypatch.setattr(asr, "_get_transcriptions_dir", lambda: tmp_path)
+    pcm = b"\x01\x02" * (2**20)
+    stop = InteractiveStopEvent()
+
+    _one_chunk(monkeypatch, stop, pcm)
+    errors: list[str] = []
+    async with _peer() as cfg:
+        task = asyncio.create_task(
+            asr._transcribe_live_audio_wyoming(
+                audio_input_cfg=config.AudioInput(),
+                wyoming_asr_cfg=cfg,
+                logger=logging.getLogger(__name__),
+                stop_event=stop,
+                live=MagicMock(),
+                quiet=True,
+                error_callback=errors.append,
+            ),
+        )
+        try:
+            if cancel:
+                async with asyncio.timeout(1):
+                    while not writers or not writers[0].transport.get_write_buffer_size():  # noqa: ASYNC110
+                        await asyncio.sleep(0.001)
+                task.cancel()
+            done, _ = await asyncio.wait({task}, timeout=1)
+            assert task in done, "Wyoming upload or disconnect hung with queued TCP data"
+            assert writers[0].is_closing()
+            assert writers[0].transport.get_write_buffer_size() == 0
+            if cancel:
+                assert task.cancelled()
+            else:
+                assert task.result() is None
+                assert "timed out sending audio-chunk" in errors[0]
+        finally:
+            for writer in writers:
+                writer.transport.abort()
+            await asyncio.gather(task, return_exceptions=True)
+
+    (recording,) = tmp_path.glob("recording_*.wav")  # noqa: ASYNC240
+    with wave.open(str(recording), "rb") as wav:
+        assert wav.readframes(wav.getnframes()) == pcm
+
+
+@pytest.mark.asyncio
+async def test_silent_peer_times_out_after_audio_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A peer that accepts a recording but never answers cannot pin file transcription."""
+    stop_received = asyncio.Event()
+
+    async def silent(reader: asyncio.StreamReader, _writer: asyncio.StreamWriter) -> None:
+        while (event := await async_read_event(reader)) is not None:
+            if AudioStop.is_type(event.type):
+                stop_received.set()
+
+    monkeypatch.setattr(asr, "_WYOMING_RESULT_TIMEOUT", 0.1)
+    errors: list[str] = []
+    async with _peer(silent) as cfg, asyncio.timeout(1):
+        transcript = await asr._transcribe_recorded_audio_wyoming(
+            audio_data=b"\x00\x00",
+            wyoming_asr_cfg=cfg,
+            logger=logging.getLogger(__name__),
+            error_callback=errors.append,
+        )
+    assert stop_received.is_set()
+    assert transcript == ""
+    assert errors == ["Wyoming ASR timed out waiting for the final transcript."]
+
+
+@pytest.mark.parametrize("save", [True, False])
+def test_quiet_stop_timeout_can_retry_saved_recording(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    save: bool,
+) -> None:
+    """The CLI reports the stalled AudioStop and only offers recovery if a WAV exists."""
+    # Even a peer returning text early cannot mask a send failure.
+    client = MagicMock(read_event=AsyncMock(return_value=Transcript(text="recovered").event()))
+    pcm = b"\x01\x02" * 8
+    clips: list[bytes] = []
+    stop = InteractiveStopEvent()
+
+    _one_chunk(monkeypatch, stop, pcm)
+
+    async def write(event: Event) -> None:
+        if AudioChunk.is_type(event.type):
+            assert event.payload is not None
+            clips.append(event.payload)
+        if AudioStop.is_type(event.type) and len(clips) == 1:
+            recordings = list(tmp_path.glob("recording_*.wav"))  # noqa: ASYNC240
+            assert len(recordings) == int(save), "The WAV must exist before AudioStop"
+            await asyncio.Event().wait()
+
+    client.write_event = write
+
+    @asynccontextmanager
+    async def connect(*_args: object, **_kwargs: object) -> AsyncIterator[MagicMock]:
+        yield client
+
+    monkeypatch.setattr(asr, "wyoming_client_context", connect)
+    monkeypatch.setattr(asr, "_WYOMING_IO_TIMEOUT", 0.1)
+    monkeypatch.setattr(asr, "_get_transcriptions_dir", lambda: tmp_path)
+    monkeypatch.setattr(process, "PID_DIR", tmp_path)
+    monkeypatch.setattr(
+        "agent_cli.agents.transcribe.signal_handling_context", Mock(return_value=nullcontext(stop))
+    )
+    runner = CliRunner(env={"NO_COLOR": "1", "TERM": "dumb"})
+    args = ["transcribe", "--quiet", "--no-llm", "--no-clipboard", "--asr-provider", "wyoming"]
+    result = runner.invoke(app, [*args, "--save-recording" if save else "--no-save-recording"])
+    assert result.exit_code == 1, result.output
+    assert not result.stdout
+    assert "Wyoming ASR timed out sending audio-stop." in result.stderr
+    assert ("agent-cli transcribe --last-recording 1" in result.stderr) is save
+    recordings = list(tmp_path.glob("recording_*.wav"))
+    assert len(recordings) == int(save)
+    if recordings:
+        assert f"Saved WAV: {recordings[0]}" in result.stderr
+        retry = runner.invoke(app, [*args, "--last-recording", "1"])
+        assert retry.exit_code == 0, retry.output
+        assert retry.stdout.strip() == "recovered"
+        assert clips == [pcm, pcm]
+
+
+@pytest.mark.asyncio
+async def test_long_capture_finishes_despite_blocked_preview(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The final budget excludes capture time, scales with PCM, and cancels a blocked preview."""
+    writers = _limit_send_buffers(monkeypatch)
+    pcm = b"\x00\x01" * 160_000  # Ten seconds at the Wyoming sample rate.
+    first_peer = True
+
+    async def peer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal first_peer
+        if not first_peer:
+            _stall_reads(writer)
+            return
+        first_peer = False
+        while (event := await async_read_event(reader)) is not None:
+            if AudioStop.is_type(event.type):
+                await asyncio.sleep(0.15)
+                await async_write_event(Transcript(text="finished").event(), writer)
+                return
+
+    async def capture(chunk_handler: Callable[[bytes], Awaitable[None]], **_kwargs: object) -> None:
+        await chunk_handler(pcm)
+        while len(writers) < 2 or not writers[1].transport.get_write_buffer_size():  # noqa: ASYNC110
+            await asyncio.sleep(0.001)
+        await asyncio.sleep(0.15)
+
+    monkeypatch.setattr(asr, "_WYOMING_RESULT_TIMEOUT", 0.05)
+    monkeypatch.setattr(asr, "read_audio_stream", capture)
+    monkeypatch.setattr(asr, "open_audio_stream", lambda _cfg: nullcontext(MagicMock()))
+    async with _peer(peer) as cfg, asyncio.timeout(2):
+        result = await asr._transcribe_live_audio_wyoming(
+            audio_input_cfg=config.AudioInput(),
+            wyoming_asr_cfg=cfg,
+            logger=logging.getLogger(__name__),
+            stop_event=InteractiveStopEvent(),
+            live=Mock(),
+            quiet=True,
+            save_recording=False,
+            live_preview_config=asr.LivePreviewConfig(interval_seconds=0.01),
+        )
+    assert result == "finished"
+    assert writers[1].is_closing()
+    assert writers[1].transport.get_write_buffer_size() == 0

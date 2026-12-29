@@ -64,6 +64,7 @@ class TranscriptResult(TypedDict, total=False):
     raw_transcript: str | None
     transcript: str | None
     saved_recording_path: Path | None
+    asr_error: str | None
     llm_enabled: bool
 
 
@@ -374,9 +375,14 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
     start_time = time.monotonic()
     transcript: str | None
     saved_recording_path: Path | None = None
+    asr_error: str | None = None
     live_preview_console_active = (
         live_preview_console and audio_file_path is None and provider_cfg.asr_provider == "wyoming"
     )
+
+    def set_asr_error(message: str) -> None:
+        nonlocal asr_error
+        asr_error = message
 
     with maybe_live(not general_cfg.quiet and not live_preview_console_active) as live:
         if audio_file_path:
@@ -432,6 +438,7 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
                     logger=LOGGER,
                     quiet=general_cfg.quiet,
                     extra_instructions=extra_instructions,
+                    error_callback=set_asr_error,
                 )
             else:
                 msg = f"Unsupported ASR provider: {provider_cfg.asr_provider}"
@@ -475,10 +482,20 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
                     recording_path_callback=_set_saved_recording_path,
                     audio_level_callback=audio_level_callback,
                     live_preview_config=live_preview_config,
+                    error_callback=set_asr_error,
                 )
 
-        if transcript and not transcript.strip():
-            transcript = None
+        if not (transcript or "").strip():
+            LOGGER.info("Transcript empty.")
+            if not general_cfg.quiet and not asr_error:
+                print_with_style("⚠️ No transcript captured.", style="yellow")
+            return TranscriptResult(
+                raw_transcript=None,
+                transcript=None,
+                llm_enabled=False,
+                saved_recording_path=saved_recording_path,
+                asr_error=asr_error,
+            )
 
         elapsed = time.monotonic() - start_time
 
@@ -609,10 +626,6 @@ async def _async_main(  # noqa: PLR0912, PLR0915, C901
             LOGGER.info("Copied transcript to clipboard.")
         else:
             LOGGER.info("Clipboard copy disabled.")
-    else:
-        LOGGER.info("Transcript empty.")
-        if not general_cfg.quiet:
-            print_with_style("⚠️ No transcript captured.", style="yellow")
 
     return TranscriptResult(
         raw_transcript=transcript,
@@ -627,12 +640,14 @@ def _require_transcript(result: TranscriptResult, provider: str) -> None:
         if result.get("raw_transcript"):
             message = "LLM cleanup returned no text. Retry with --no-llm to use the raw transcript."
         else:
-            message = f"No transcript returned by {provider}. Check the microphone and ASR server."
-        typer.echo(
-            f"{message} "
-            "If a recording was saved, retry with agent-cli transcribe --last-recording.",
-            err=True,
-        )
+            message = result.get("asr_error") or (
+                f"No transcript returned by {provider}. Check the microphone and ASR server."
+            )
+        if recording := result.get("saved_recording_path"):
+            message += (
+                f" Saved WAV: {recording}. Retry with agent-cli transcribe --last-recording 1."
+            )
+        typer.echo(message, err=True)
         raise typer.Exit(1)
 
 

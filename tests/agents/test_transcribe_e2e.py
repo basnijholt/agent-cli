@@ -10,6 +10,7 @@ import pytest
 
 from agent_cli import config
 from agent_cli.agents.transcribe import _async_main
+from agent_cli.core.utils import InteractiveStopEvent
 from tests.mocks.audio import MockSoundDeviceStream
 from tests.mocks.wyoming import MockASRClient
 
@@ -41,7 +42,7 @@ async def test_transcribe_e2e(
     mock_wyoming_client_context.return_value.__aenter__.return_value = mock_asr_client
 
     # Setup stop event
-    stop_event = asyncio.Event()
+    stop_event = InteractiveStopEvent()
     mock_signal_handling_context.return_value.__enter__.return_value = stop_event
     asyncio.get_event_loop().call_later(0.1, stop_event.set)
 

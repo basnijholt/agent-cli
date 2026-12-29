@@ -6,7 +6,6 @@ import asyncio
 import io
 import json
 import wave
-from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
@@ -35,9 +34,68 @@ if TYPE_CHECKING:
     import sounddevice as sd
     from rich.live import Live
     from wyoming.client import AsyncClient
+    from wyoming.event import Event
 
     from agent_cli import config
     from agent_cli.core.utils import InteractiveStopEvent
+
+
+_WYOMING_IO_TIMEOUT = 10.0
+_WYOMING_RESULT_TIMEOUT = 30.0
+
+
+class _WyomingASRError(RuntimeError):
+    """Wyoming ASR failure with a message suitable for the caller."""
+
+
+async def _write_wyoming_asr_event(client: AsyncClient, event: Event) -> None:
+    """Bound each write independently, without limiting the recording duration."""
+    try:
+        async with asyncio.timeout(_WYOMING_IO_TIMEOUT):
+            await client.write_event(event)
+    except TimeoutError as exc:
+        msg = f"Wyoming ASR timed out sending {event.type}."
+        raise TimeoutError(msg) from exc
+
+
+def _start_result_deadline(timeout: asyncio.Timeout, pcm_bytes: int) -> None:
+    """Allow one second per second of PCM, plus a fixed floor, after AudioStop."""
+    bytes_per_second = (
+        constants.AUDIO_RATE * constants.AUDIO_CHANNELS * constants.AUDIO_FORMAT_WIDTH
+    )
+    deadline = asyncio.get_running_loop().time() + _WYOMING_RESULT_TIMEOUT
+    timeout.reschedule(deadline + pcm_bytes / bytes_per_second)
+
+
+def _report_wyoming_asr_failure(
+    exc: Exception,
+    logger: logging.Logger,
+    error_callback: Callable[[str], None] | None,
+    result_timeout: asyncio.Timeout,
+) -> None:
+    """Keep failure diagnostics separate from transcript text and preserve empty results."""
+    if result_timeout.expired():
+        message = "Wyoming ASR timed out waiting for the final transcript."
+    elif isinstance(exc, (TimeoutError, _WyomingASRError)):
+        message = str(exc) or "Wyoming ASR timed out."
+    elif isinstance(exc, ConnectionRefusedError):
+        message = "Wyoming ASR connection refused. Check that the ASR server is running."
+    else:
+        message = "Wyoming ASR transcription failed. Check the microphone and ASR server."
+    if error_callback is None:
+        logger.warning("%s", message)
+    else:
+        error_callback(message)
+
+
+async def _start_wyoming_asr(client: AsyncClient, initial_prompt: str | None) -> None:
+    """Send the request and audio format used by live and recorded audio."""
+    from wyoming.asr import Transcribe  # noqa: PLC0415
+    from wyoming.audio import AudioStart  # noqa: PLC0415
+
+    context = {"initial_prompt": initial_prompt} if initial_prompt else None
+    await _write_wyoming_asr_event(client, Transcribe(context=context).event())
+    await _write_wyoming_asr_event(client, AudioStart(**constants.WYOMING_AUDIO_CONFIG).event())
 
 
 @dataclass(frozen=True)
@@ -128,8 +186,11 @@ class LivePreviewStreamer:
         """Clear the preview log for a new recording session."""
         if self.config.log_file is None:
             return
-        self.config.log_file.parent.mkdir(parents=True, exist_ok=True)
-        self.config.log_file.write_text("", encoding="utf-8")
+        try:
+            self.config.log_file.parent.mkdir(parents=True, exist_ok=True)
+            self.config.log_file.write_text("", encoding="utf-8")
+        except OSError:
+            self.logger.debug("Could not reset the live transcription preview log", exc_info=True)
 
     async def add_chunk(self, chunk: bytes) -> None:
         """Add a microphone audio chunk to the rolling preview buffer."""
@@ -150,8 +211,6 @@ class LivePreviewStreamer:
 
             try:
                 await self.emit_partial()
-            except asyncio.CancelledError:
-                raise
             except Exception:
                 self.logger.exception("Live transcription preview failed")
 
@@ -188,7 +247,10 @@ class LivePreviewStreamer:
         final_text = (final_text or "").strip()
         if final_text:
             self._revision += 1
-            self._publish_event(event_type="final", revision=self._revision, text=final_text)
+            try:
+                self._publish_event(event_type="final", revision=self._revision, text=final_text)
+            except OSError:
+                self.logger.debug("Could not publish the final preview event", exc_info=True)
 
     def _publish_event(self, *, event_type: str, revision: int, text: str) -> None:
         if self.config.log_file is not None:
@@ -421,22 +483,22 @@ async def _send_audio(
     recording_path_callback: Callable[[Path], None] | None = None,
     audio_level_callback: Callable[[bytes], None] | None = None,
     live_preview_callback: Callable[[bytes], Awaitable[None]] | None = None,
+    result_timeout: asyncio.Timeout | None = None,
 ) -> None:
     """Read from mic and send to Wyoming server."""
-    from wyoming.asr import Transcribe  # noqa: PLC0415
-    from wyoming.audio import AudioChunk, AudioStart, AudioStop  # noqa: PLC0415
+    from wyoming.audio import AudioChunk, AudioStop  # noqa: PLC0415
 
-    # Build context with initial_prompt if provided
-    context = {"initial_prompt": initial_prompt} if initial_prompt else None
-    await client.write_event(Transcribe(context=context).event())
-    await client.write_event(AudioStart(**constants.WYOMING_AUDIO_CONFIG).event())
+    await _start_wyoming_asr(client, initial_prompt)
 
+    pcm_bytes = 0
     # Buffer to save audio if requested
     audio_buffer = io.BytesIO() if save_recording else None
     pending_audio_level_tasks: set[asyncio.Task[None]] = set()
 
     async def send_chunk(chunk: bytes) -> None:
         """Send audio chunk to ASR server and optionally buffer it."""
+        nonlocal pcm_bytes
+        pcm_bytes += len(chunk)
         if audio_buffer is not None:
             audio_buffer.write(chunk)
         if audio_level_callback:
@@ -448,33 +510,36 @@ async def _send_audio(
             )
         if live_preview_callback is not None:
             await live_preview_callback(chunk)
-        await client.write_event(AudioChunk(audio=chunk, **constants.WYOMING_AUDIO_CONFIG).event())
+        await _write_wyoming_asr_event(
+            client,
+            AudioChunk(audio=chunk, **constants.WYOMING_AUDIO_CONFIG).event(),
+        )
 
     try:
-        await read_audio_stream(
-            stream=stream,
-            stop_event=stop_event,
-            chunk_handler=send_chunk,
-            logger=logger,
-            live=live,
-            quiet=quiet,
-            progress_message="Listening",
-            progress_style="blue",
-        )
-    finally:
         try:
-            await client.write_event(AudioStop().event())
-            logger.debug("Sent AudioStop")
-
-            # Save the recording to disk if requested
-            if save_recording and audio_buffer:
-                audio_data = audio_buffer.getvalue()
-                if audio_data:
-                    saved_path = _save_audio_to_file(audio_data, logger)
-                    if saved_path and recording_path_callback:
-                        recording_path_callback(saved_path)
+            await read_audio_stream(
+                stream=stream,
+                stop_event=stop_event,
+                chunk_handler=send_chunk,
+                logger=logger,
+                live=live,
+                quiet=quiet,
+                progress_message="Listening",
+                progress_style="blue",
+            )
         finally:
-            await _finish_audio_level_callbacks(pending_audio_level_tasks)
+            # Persist the buffered PCM even on failure or cancellation, before AudioStop.
+            if audio_buffer is not None and (audio_data := audio_buffer.getvalue()):
+                saved_path = _save_audio_to_file(audio_data, logger)
+                if saved_path and recording_path_callback:
+                    recording_path_callback(saved_path)
+
+        await _write_wyoming_asr_event(client, AudioStop().event())
+        logger.debug("Sent AudioStop")
+        if result_timeout is not None:
+            _start_result_deadline(result_timeout, pcm_bytes)
+    finally:
+        await _finish_audio_level_callbacks(pending_audio_level_tasks)
 
 
 async def record_audio_to_buffer(queue: asyncio.Queue, logger: logging.Logger) -> bytes:
@@ -506,12 +571,11 @@ async def _receive_transcript(
     )
     from wyoming.error import Error  # noqa: PLC0415
 
-    transcript_text = ""
     while True:
         event = await client.read_event()
         if event is None:
-            logger.warning("Connection to ASR server lost.")
-            break
+            msg = "Wyoming ASR connection closed before returning a final transcript."
+            raise _WyomingASRError(msg)
 
         if Transcript.is_type(event.type):
             transcript = Transcript.from_event(event)
@@ -519,11 +583,12 @@ async def _receive_transcript(
             logger.info("Final transcript: %s", transcript_text)
             if final_callback:
                 final_callback(transcript_text)
-            break
+            return transcript_text
         if Error.is_type(event.type):
             error = Error.from_event(event)
-            logger.error("ASR server error: %s", error.text or error.code or "unknown error")
-            break
+            logger.debug("ASR server error: %s", error.text or error.code or "unknown error")
+            msg = "Wyoming ASR server rejected the transcription."
+            raise _WyomingASRError(msg)
         if TranscriptChunk.is_type(event.type):
             chunk = TranscriptChunk.from_event(event)
             logger.debug("Transcript chunk: %s", chunk.text)
@@ -533,8 +598,6 @@ async def _receive_transcript(
             logger.debug("Received %s", event.type)
         else:
             logger.debug("Ignoring event type: %s", event.type)
-
-    return transcript_text
 
 
 async def record_audio_with_manual_stop(
@@ -612,40 +675,45 @@ async def _transcribe_recorded_audio_wyoming(
     logger: logging.Logger,
     quiet: bool = False,
     extra_instructions: str | None = None,
+    error_callback: Callable[[str], None] | None = None,
     **_kwargs: object,
 ) -> str:
     """Process pre-recorded audio data with Wyoming ASR server."""
-    from wyoming.asr import Transcribe  # noqa: PLC0415
-    from wyoming.audio import AudioChunk, AudioStart, AudioStop  # noqa: PLC0415
+    from wyoming.audio import AudioChunk, AudioStop  # noqa: PLC0415
 
+    result_timeout = asyncio.timeout(None)
     try:
-        async with wyoming_client_context(
-            wyoming_asr_cfg.asr_wyoming_ip,
-            wyoming_asr_cfg.asr_wyoming_port,
-            "ASR",
-            logger,
-            quiet=quiet,
-        ) as client:
-            # Get effective prompt and pass via context
-            effective_prompt = wyoming_asr_cfg.get_effective_prompt(extra_instructions)
-            context = {"initial_prompt": effective_prompt} if effective_prompt else None
-            await client.write_event(Transcribe(context=context).event())
-            await client.write_event(AudioStart(**constants.WYOMING_AUDIO_CONFIG).event())
+        async with (
+            wyoming_client_context(
+                wyoming_asr_cfg.asr_wyoming_ip,
+                wyoming_asr_cfg.asr_wyoming_port,
+                "ASR",
+                logger,
+                quiet=quiet or error_callback is not None,
+                connect_timeout=_WYOMING_IO_TIMEOUT,
+            ) as client,
+            result_timeout,
+        ):
+            await _start_wyoming_asr(
+                client, wyoming_asr_cfg.get_effective_prompt(extra_instructions)
+            )
 
             chunk_size = constants.AUDIO_CHUNK_SIZE * 2
             for i in range(0, len(audio_data), chunk_size):
                 chunk = audio_data[i : i + chunk_size]
-                await client.write_event(
+                await _write_wyoming_asr_event(
+                    client,
                     AudioChunk(audio=chunk, **constants.WYOMING_AUDIO_CONFIG).event(),
                 )
                 logger.debug("Sent %d byte(s) of audio", len(chunk))
 
-            await client.write_event(AudioStop().event())
+            await _write_wyoming_asr_event(client, AudioStop().event())
             logger.debug("Sent AudioStop")
 
+            _start_result_deadline(result_timeout, len(audio_data))
             return await _receive_transcript(client, logger)
-    except (ConnectionRefusedError, Exception):
-        logger.warning("Failed to connect to Wyoming ASR server")
+    except Exception as exc:
+        _report_wyoming_asr_failure(exc, logger, error_callback, result_timeout)
         return ""
 
 
@@ -664,6 +732,7 @@ async def _transcribe_live_audio_wyoming(
     recording_path_callback: Callable[[Path], None] | None = None,
     audio_level_callback: Callable[[bytes], None] | None = None,
     live_preview_config: LivePreviewConfig | None = None,
+    error_callback: Callable[[str], None] | None = None,
     **_kwargs: object,
 ) -> str | None:
     """Unified ASR transcription function."""
@@ -679,14 +748,19 @@ async def _transcribe_live_audio_wyoming(
     )
     live_preview_task: asyncio.Task[None] | None = None
     final_transcript: str | None = None
+    result_timeout = asyncio.timeout(None)
     try:
-        async with wyoming_client_context(
-            wyoming_asr_cfg.asr_wyoming_ip,
-            wyoming_asr_cfg.asr_wyoming_port,
-            "ASR",
-            logger,
-            quiet=quiet,
-        ) as client:
+        async with (
+            wyoming_client_context(
+                wyoming_asr_cfg.asr_wyoming_ip,
+                wyoming_asr_cfg.asr_wyoming_port,
+                "ASR",
+                logger,
+                quiet=quiet or error_callback is not None,
+                connect_timeout=_WYOMING_IO_TIMEOUT,
+            ) as client,
+            result_timeout,
+        ):
             # Get effective prompt for Wyoming
             effective_prompt = wyoming_asr_cfg.get_effective_prompt(extra_instructions)
             if effective_prompt:
@@ -697,7 +771,7 @@ async def _transcribe_live_audio_wyoming(
                 if live_preview is not None:
                     live_preview.reset_log()
                     live_preview_task = asyncio.create_task(live_preview.run())
-                _, recv_task = await manage_send_receive_tasks(
+                send_task, recv_task = await manage_send_receive_tasks(
                     _send_audio(
                         client,
                         stream,
@@ -710,6 +784,7 @@ async def _transcribe_live_audio_wyoming(
                         recording_path_callback=recording_path_callback,
                         audio_level_callback=audio_level_callback,
                         live_preview_callback=live_preview.add_chunk if live_preview else None,
+                        result_timeout=result_timeout,
                     ),
                     _receive_transcript(
                         client,
@@ -717,22 +792,22 @@ async def _transcribe_live_audio_wyoming(
                         chunk_callback=chunk_callback,
                         final_callback=final_callback,
                     ),
-                    return_when=asyncio.ALL_COMPLETED,
+                    return_when=asyncio.FIRST_EXCEPTION,
                 )
+                if not send_task.cancelled():
+                    send_task.result()
                 result = recv_task.result()
-                final_transcript = result
-                return result
-    except (ConnectionRefusedError, Exception):
-        logger.warning("Failed to connect to Wyoming ASR server")
+        final_transcript = result
+        return result
+    except Exception as exc:
+        _report_wyoming_asr_failure(exc, logger, error_callback, result_timeout)
         return None
     finally:
         if live_preview is not None:
             live_preview.request_stop()
-        if live_preview_task is not None:
-            live_preview_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await live_preview_task
-        if live_preview is not None:
+            if live_preview_task is not None:
+                live_preview_task.cancel()
+                await asyncio.gather(live_preview_task, return_exceptions=True)
             await live_preview.stop(final_transcript)
 
 

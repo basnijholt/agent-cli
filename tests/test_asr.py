@@ -357,10 +357,14 @@ async def test_receive_transcript_logs_server_error(caplog: pytest.LogCaptureFix
     client = AsyncMock()
     client.read_event.side_effect = [Error(text="Unsupported language").event(), None]
 
-    assert await asr._receive_transcript(client, logging.getLogger(__name__)) == ""
+    with (
+        caplog.at_level(logging.DEBUG, logger=__name__),
+        pytest.raises(asr._WyomingASRError, match="rejected the transcription"),
+    ):
+        await asr._receive_transcript(client, logging.getLogger(__name__))
     assert (
         __name__,
-        logging.ERROR,
+        logging.DEBUG,
         "ASR server error: Unsupported language",
     ) in caplog.record_tuples
     assert "Connection to ASR server lost." not in caplog.text

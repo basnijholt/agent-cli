@@ -335,39 +335,39 @@ async def read_audio_stream(
         progress_style: Rich style for progress
 
     """
-    try:
-        seconds_streamed = 0.0
-        while not stop_event.is_set():
+    seconds_streamed = 0.0
+    while not stop_event.is_set():
+        try:
             data, _overflow = await asyncio.to_thread(
                 stream.read,
                 constants.AUDIO_CHUNK_SIZE,
             )
-            chunk = data.tobytes()
+        except Exception:
+            logger.exception("Error reading audio")
+            break
+        chunk = data.tobytes()
 
-            # Handle chunk (sync or async)
-            if asyncio.iscoroutinefunction(chunk_handler):
-                await chunk_handler(chunk)
+        # Handle chunk (sync or async)
+        if asyncio.iscoroutinefunction(chunk_handler):
+            await chunk_handler(chunk)
+        else:
+            chunk_handler(chunk)
+
+        logger.debug("Processed %d byte(s) of audio", len(chunk))
+
+        # Update progress display
+        seconds_streamed += len(chunk) / (constants.AUDIO_RATE * constants.AUDIO_CHANNELS * 2)
+        if live and not quiet:
+            if stop_event.ctrl_c_pressed:
+                msg = f"Ctrl+C pressed. Stopping {progress_message.lower()}..."
+                live.update(Text(msg, style="yellow"))
             else:
-                chunk_handler(chunk)
-
-            logger.debug("Processed %d byte(s) of audio", len(chunk))
-
-            # Update progress display
-            seconds_streamed += len(chunk) / (constants.AUDIO_RATE * constants.AUDIO_CHANNELS * 2)
-            if live and not quiet:
-                if stop_event.ctrl_c_pressed:
-                    msg = f"Ctrl+C pressed. Stopping {progress_message.lower()}..."
-                    live.update(Text(msg, style="yellow"))
-                else:
-                    live.update(
-                        Text(
-                            f"{progress_message}... ({seconds_streamed:.1f}s)",
-                            style=progress_style,
-                        ),
-                    )
-
-    except Exception:
-        logger.exception("Error reading audio")
+                live.update(
+                    Text(
+                        f"{progress_message}... ({seconds_streamed:.1f}s)",
+                        style=progress_style,
+                    ),
+                )
 
 
 def setup_input_stream(
