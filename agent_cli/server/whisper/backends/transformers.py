@@ -432,6 +432,9 @@ def _cohere_words(
         if isinstance(aligned, list):
             (aligned,) = aligned
         timed = [(chunk["text"], *chunk["timestamp"]) for chunk in aligned["chunks"]]
+    except ImportError:
+        logger.warning("Word times need torchaudio; install the build that matches your torch.")
+        return []
     except Exception as exc:
         # The message may quote the transcript, so log only the type.
         logger.warning("Cohere word alignment failed (%s)", type(exc).__name__)

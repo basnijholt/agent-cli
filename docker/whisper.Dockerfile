@@ -89,6 +89,10 @@ FROM cuda AS cuda-transformers
 
 RUN UV_NO_CACHE=1 agent-cli install-extras whisper-transformers
 
+# Word times for Cohere Transcribe 2.0. Not part of the extra, because a build for
+# another CUDA version than the installed torch breaks loading the model.
+RUN uv pip install --no-cache --python /app/.venv/bin/python --no-deps torchaudio==2.11.0
+
 ENV WHISPER_MODEL=Qwen/Qwen3-ASR-1.7B-hf \
     WHISPER_EXTRA_ARGS="--backend transformers"
 

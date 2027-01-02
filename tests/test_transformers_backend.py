@@ -583,6 +583,7 @@ def test_transcribe_cohere_asr_v2_reassembles_chunks(
 def test_transcribe_cohere_asr_v2_returns_word_times(
     cohere_asr_v2: backend._SubprocessState,
     aligner: str,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Word times come from the same decode, and a failing aligner never costs the transcript.
 
@@ -637,6 +638,7 @@ def test_transcribe_cohere_asr_v2_returns_word_times(
         if aligner == "works"
         else []
     )
+    assert ("install the build that matches your torch" in caplog.text) is (aligner == "missing")
 
 
 @pytest.mark.parametrize(("eos_token_id", "last_token"), [(9, 5), ([8, 9], 5), (None, 8)])

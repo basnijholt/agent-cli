@@ -334,7 +334,8 @@ agent-cli daemon install whisper -- \
 - Audio longer than 35 seconds is automatically split into chunks and reassembled into one transcript.
 - Wyoming discovery does not contact Hugging Face. It uses local processor metadata when available and otherwise advertises the 14 languages above for these two checkpoints, even before download.
 - For word times, send `response_format=verbose_json` and `timestamp_granularities[]=word`; the response then has a `words` list with `word`, `start` and `end` in seconds.
-  Words the model cannot time are left out of `words`, and the transcript itself is unaffected.
+  This needs `torchaudio`, which the `cuda-transformers` Docker image includes.
+  Elsewhere, install the build that matches your `torch` (same CPU or CUDA version); without it `words` is empty and the server logs why.
 - The server does not support translation, segment timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
 
 ### Cohere Transcribe 03-2026 (legacy)
