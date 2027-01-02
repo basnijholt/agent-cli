@@ -579,6 +579,66 @@ def test_transcribe_cohere_asr_v2_reassembles_chunks(
     }
 
 
+@pytest.mark.parametrize("aligner", ["works", "missing"])
+def test_transcribe_cohere_asr_v2_returns_word_times(
+    cohere_asr_v2: backend._SubprocessState,
+    aligner: str,
+) -> None:
+    """Word times come from the same decode, and a failing aligner never costs the transcript.
+
+    `align_word_timestamps` takes one transcript per chunk plus the chunk index and returns one dict
+    per audio (transformers 5.27, `processing_cohere_asr_v2.py`).
+    """
+    model, processor = cohere_asr_v2.model, cohere_asr_v2.processor
+    chunk_index = [(0, 0), (0, 1)]
+    processor.apply_transcription_request.return_value = {
+        "decoder_input_ids": _FakeTensor([[1], [1]]),
+        "attention_mask": "mask",
+        "audio_chunk_index": chunk_index,
+    }
+    output = SimpleNamespace(
+        sequences=_FakeTensor([[1, 3, 9], [1, 4, 9]]),
+        alignment_logits="logits",
+    )
+    model.generate.return_value = output
+    processor.decode.side_effect = lambda _ids, **kwargs: (
+        ["Agent CLI"] if "audio_chunk_index" in kwargs else ["Agent", "CLI"]
+    )
+    processor.align_word_timestamps.return_value = [
+        {
+            "chunks": [
+                {"text": "Agent", "timestamp": (0.1, 0.5)},
+                {"text": "CLI", "timestamp": (35.2, 35.9)},
+            ],
+        },
+    ]
+    if aligner == "missing":
+        processor.align_word_timestamps.side_effect = ImportError("torchaudio")
+
+    result = backend._transcribe_cohere_asr_v2(
+        audio_array=object(),
+        effective_language="en",
+        task="transcribe",
+        duration=40.0,
+        max_new_tokens=3,
+        word_timestamps=True,
+    )
+
+    assert model.generate.call_args.kwargs["return_alignment_logits"] is True
+    processor.align_word_timestamps.assert_called_once_with(
+        ["Agent", "CLI"], "logits", "mask", language="en", audio_chunk_index=chunk_index
+    )
+    assert result["text"] == "Agent CLI"
+    assert result["words"] == (
+        [
+            {"word": "Agent", "start": 0.1, "end": 0.5},
+            {"word": "CLI", "start": 35.2, "end": 35.9},
+        ]
+        if aligner == "works"
+        else []
+    )
+
+
 @pytest.mark.parametrize(("eos_token_id", "last_token"), [(9, 5), ([8, 9], 5), (None, 8)])
 def test_transcribe_cohere_asr_v2_rejects_unfinished_chunk(
     cohere_asr_v2: backend._SubprocessState,
@@ -673,7 +733,11 @@ def test_transcribe_dispatches_to_native_adapter(
         task="transcribe",
         duration=0.5,
         max_new_tokens=2048,
-        **({"initial_prompt": "Agent CLI"} if adapter == "qwen3_asr" else {}),
+        **(
+            {"initial_prompt": "Agent CLI"}
+            if adapter == "qwen3_asr"
+            else {"word_timestamps": False}
+        ),
     )
     assert result == {"text": "native ASR"}
 

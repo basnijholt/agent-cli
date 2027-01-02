@@ -189,6 +189,7 @@ whisper-transformers = [
     { name = "jinja2" },
     { name = "librosa" },
     { name = "torch" },
+    { name = "torchaudio" },
     { name = "transformers" },
 ]
 wyoming = [
@@ -285,6 +286,7 @@ requires-dist = [
     { name = "sounddevice", marker = "extra == 'audio'", specifier = ">=0.4.6" },
     { name = "soundfile", marker = "python_full_version < '3.14' and extra == 'kokoro'", specifier = ">=0.12.0" },
     { name = "torch", marker = "extra == 'whisper-transformers'", specifier = ">=2.6" },
+    { name = "torchaudio", marker = "extra == 'whisper-transformers'", specifier = ">=2.6" },
     { name = "transformers", marker = "python_full_version < '3.14' and extra == 'kokoro'", specifier = ">=4.40.0" },
     { name = "transformers", marker = "extra == 'memory'", specifier = ">=4.30.0" },
     { name = "transformers", marker = "extra == 'rag'", specifier = ">=4.30.0" },

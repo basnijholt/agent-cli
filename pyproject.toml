@@ -71,6 +71,7 @@ whisper-transformers = [
     "librosa>=0.10.0",
     "transformers>=5.27.0",
     "torch>=2.6",
+    "torchaudio>=2.6",  # Word times for Cohere Transcribe 2.0.
 ]
 nemo-whisper = [
     "agent-cli[server]",

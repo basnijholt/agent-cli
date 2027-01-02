@@ -83,6 +83,7 @@ class VerboseTranscriptionResponse(BaseModel):
     duration: float
     text: str
     segments: list[dict[str, Any]]
+    words: list[dict[str, Any]]
 
 
 class ModelStatusResponse(BaseModel):
@@ -211,6 +212,13 @@ def create_app(  # noqa: C901, PLR0915
             Form(description="Response format"),
         ] = "json",
         temperature: Annotated[float, Form(description="Sampling temperature")] = 0.0,
+        timestamp_granularities: Annotated[
+            list[Literal["word", "segment"]] | None,
+            Form(
+                alias="timestamp_granularities[]",
+                description="Add word times to verbose_json (Cohere Transcribe 2.0 only)",
+            ),
+        ] = None,
     ) -> TranscriptionResponse | VerboseTranscriptionResponse | PlainTextResponse:
         """OpenAI-compatible audio transcription endpoint."""
         return await _do_transcription(
@@ -221,6 +229,8 @@ def create_app(  # noqa: C901, PLR0915
             response_format=response_format,
             temperature=temperature,
             task="transcribe",
+            word_timestamps=response_format == "verbose_json"
+            and "word" in (timestamp_granularities or []),
         )
 
     @app.post("/v1/audio/translations", response_model=None)
@@ -254,6 +264,7 @@ def create_app(  # noqa: C901, PLR0915
         response_format: Literal["json", "text", "srt", "verbose_json", "vtt"],
         temperature: float,
         task: Literal["transcribe", "translate"],
+        word_timestamps: bool = False,
     ) -> TranscriptionResponse | VerboseTranscriptionResponse | PlainTextResponse:
         """Perform transcription with the specified parameters."""
         # Resolve model name - "whisper-1" is OpenAI's model name, use default
@@ -284,6 +295,8 @@ def create_app(  # noqa: C901, PLR0915
                 task=task,
                 initial_prompt=prompt,
                 temperature=temperature,
+                # The other backends would replace or reshape their segments instead.
+                word_timestamps=word_timestamps and manager.config.backend_type == "transformers",
             )
         except InvalidAudioError as e:
             raise HTTPException(status_code=400, detail=str(e)) from e
@@ -318,6 +331,7 @@ def create_app(  # noqa: C901, PLR0915
                 duration=result.duration,
                 text=result.text,
                 segments=result.segments,
+                words=result.words,
             )
 
         # Default is json format
