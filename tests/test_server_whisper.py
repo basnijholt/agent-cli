@@ -788,6 +788,52 @@ class TestWhisperAPI:
         assert data["task"] == "transcribe"
         assert len(data["segments"]) == 1
 
+    @pytest.mark.parametrize(
+        ("backend_type", "response_format", "asked"),
+        [
+            ("transformers", "verbose_json", True),
+            ("transformers", "json", False),
+            ("faster-whisper", "verbose_json", False),
+        ],
+    )
+    def test_word_times_are_requested_only_where_supported(
+        self,
+        client: TestClient,
+        mock_registry: WhisperModelRegistry,
+        backend_type: str,
+        response_format: str,
+        asked: bool,
+    ) -> None:
+        """OpenAI's `timestamp_granularities[]=word` adds a top-level `words` list."""
+        words = [{"word": "Hello", "start": 0.1, "end": 0.4}]
+        mock_result = TranscriptionResult(
+            text="Hello",
+            language="en",
+            language_probability=1.0,
+            duration=1.5,
+            words=words,
+        )
+        manager = mock_registry.get_manager()
+        with (
+            patch.object(manager.config, "backend_type", backend_type),
+            patch.object(
+                manager, "transcribe", new_callable=AsyncMock, return_value=mock_result
+            ) as transcribe,
+        ):
+            response = client.post(
+                "/v1/audio/transcriptions",
+                files={"file": ("audio.wav", _create_test_wav(), "audio/wav")},
+                data={
+                    "response_format": response_format,
+                    "timestamp_granularities[]": ["word", "segment"],
+                },
+            )
+
+        assert response.status_code == 200
+        assert transcribe.call_args.kwargs["word_timestamps"] is asked
+        if asked:
+            assert response.json()["words"] == words
+
     def test_translate_endpoint(
         self,
         client: TestClient,

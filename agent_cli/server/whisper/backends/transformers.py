@@ -413,6 +413,39 @@ def _transcribe_cohere_asr(
     )
 
 
+def _cohere_words(
+    output: Any,
+    attention_mask: Any,
+    audio_chunk_index: Any,
+    language: str | None,
+) -> list[dict[str, Any]]:
+    """Return the words the model's own aligner could time, in order."""
+    try:
+        aligned = _state.processor.align_word_timestamps(
+            # The aligner expects one transcript per chunk, so do not rejoin them here.
+            _state.processor.decode(output.sequences, skip_special_tokens=True),
+            output.alignment_logits,
+            attention_mask,
+            language=language,
+            audio_chunk_index=audio_chunk_index,
+        )
+        if isinstance(aligned, list):
+            (aligned,) = aligned
+        timed = [(chunk["text"], *chunk["timestamp"]) for chunk in aligned["chunks"]]
+    except ImportError:
+        logger.warning("Word times need torchaudio; install the build that matches your torch.")
+        return []
+    except Exception as exc:
+        # The message may quote the transcript, so log only the type.
+        logger.warning("Cohere word alignment failed (%s)", type(exc).__name__)
+        return []
+    return [
+        {"word": word, "start": start, "end": end}
+        for word, start, end in timed
+        if start is not None and end is not None
+    ]
+
+
 def _transcribe_cohere_asr_v2(
     *,
     audio_array: Any,
@@ -420,6 +453,7 @@ def _transcribe_cohere_asr_v2(
     task: str,
     duration: float,
     max_new_tokens: int,
+    word_timestamps: bool = False,
 ) -> dict[str, Any]:
     """Transcribe with Cohere Transcribe 2.0's native transformers interface."""
     if task != "transcribe":
@@ -442,7 +476,13 @@ def _transcribe_cohere_asr_v2(
     inputs = _move_inputs_to_device(inputs)
     prompt_len = inputs["decoder_input_ids"].shape[1] if "decoder_input_ids" in inputs else 0
     with torch.inference_mode():
-        output_ids = _state.model.generate(**inputs, max_new_tokens=max_new_tokens, do_sample=False)
+        output = _state.model.generate(
+            **inputs,
+            max_new_tokens=max_new_tokens,
+            do_sample=False,
+            **({"return_alignment_logits": True} if word_timestamps else {}),
+        )
+    output_ids = output.sequences if word_timestamps else output
 
     generated_ids = output_ids[:, prompt_len:]
     if generated_ids.shape[1] >= max_new_tokens:
@@ -466,12 +506,17 @@ def _transcribe_cohere_asr_v2(
     if isinstance(text, list):
         text = text[0] if text else ""
 
-    return _make_result(
+    result = _make_result(
         text=text,
         language=normalized_language or "unknown",
         language_probability=1.0 if normalized_language else 0.0,
         duration=duration,
     )
+    if word_timestamps:
+        result["words"] = _cohere_words(
+            output, inputs.get("attention_mask"), audio_chunk_index, normalized_language
+        )
+    return result
 
 
 def _transcribe_qwen3_asr(
@@ -640,6 +685,7 @@ def _transcribe_with_loaded_model(kwargs: dict[str, Any]) -> dict[str, Any]:
             task=task,
             duration=_read_wav_duration(wav_path),
             max_new_tokens=kwargs.get("max_new_tokens", 4096),
+            word_timestamps=kwargs.get("word_timestamps", False),
         )
 
     audio_array, sample_rate, duration = _read_wav_audio(wav_path)
@@ -798,7 +844,7 @@ class TransformersWhisperBackend:
         initial_prompt: str | None = None,
         temperature: float = 0.0,  # noqa: ARG002 - not used by transformers
         vad_filter: bool = True,  # noqa: ARG002 - not supported
-        word_timestamps: bool = False,  # noqa: ARG002 - not supported
+        word_timestamps: bool = False,
     ) -> TranscriptionResult:
         """Transcribe audio using transformers in subprocess."""
         if self._executor is None:
@@ -823,6 +869,7 @@ class TransformersWhisperBackend:
             "task": task,
             "initial_prompt": initial_prompt,
             "max_new_tokens": self._config.max_new_tokens,
+            "word_timestamps": word_timestamps,
         }
 
         try:
@@ -842,4 +889,5 @@ class TransformersWhisperBackend:
             duration=result["duration"],
             segments=result["segments"],
             supports_segments=result["supports_segments"],
+            words=result.get("words", []),
         )

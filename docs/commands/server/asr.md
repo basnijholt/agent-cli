@@ -327,13 +327,16 @@ agent-cli daemon install whisper -- \
 
 ### Cohere Transcribe 2.0
 
-[`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and the smaller [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) are supported natively with `transformers>=5.27.0`. Install `agent-cli[whisper-transformers]` and run either model with `--backend transformers`. No `--trust-remote-code` flag or additional packages (`sentencepiece`, `protobuf`, or `torchaudio`) are needed.
+[`CohereLabs/cohere-transcribe-2.0`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) and the smaller [`CohereLabs/cohere-transcribe-2.0-nano`](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) are supported natively with `transformers>=5.27.0`. Install `agent-cli[whisper-transformers]` and run either model with `--backend transformers`. No `--trust-remote-code` flag or additional packages (`sentencepiece` or `protobuf`) are needed.
 
 - Omit `language` and leave `--default-language` unset to let the model auto-detect the spoken language. Auto mode does not return the detected language code; the server reports `unknown`.
 - To choose a language explicitly, use one of the 14 supported codes: `ar`, `de`, `el`, `en`, `es`, `fr`, `it`, `ja`, `ko`, `nl`, `pl`, `pt`, `vi`, `zh`.
 - Audio longer than 35 seconds is automatically split into chunks and reassembled into one transcript.
 - Wyoming discovery does not contact Hugging Face. It uses local processor metadata when available and otherwise advertises the 14 languages above for these two checkpoints, even before download.
-- The server does not support translation, timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
+- For word times, send `response_format=verbose_json` and `timestamp_granularities[]=word`; the response then has a `words` list with `word`, `start` and `end` in seconds.
+  This needs `torchaudio`, which the `cuda-transformers` Docker image includes.
+  Elsewhere, install the build that matches your `torch` (same CPU or CUDA version); without it `words` is empty and the server logs why.
+- The server does not support translation, segment timestamps (including `srt` / `vtt`), or the `prompt` field for these models.
 
 ### Cohere Transcribe 03-2026 (legacy)
 

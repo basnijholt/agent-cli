@@ -19,6 +19,7 @@ class TranscriptionResult:
     duration: float
     segments: list[dict[str, Any]] = field(default_factory=list)
     supports_segments: bool = True
+    words: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
