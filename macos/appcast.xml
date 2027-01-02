@@ -5,6 +5,25 @@
         <link>https://github.com/basnijholt/agent-cli</link>
         <description>Signed Agent CLI macOS app updates.</description>
         <item>
+            <title>0.114.0</title>
+            <pubDate>Sat, 02 Jan 2027 05:57:48 +0000</pubDate>
+            <link>https://github.com/basnijholt/agent-cli</link>
+            <sparkle:version>224</sparkle:version>
+            <sparkle:shortVersionString>0.114.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <description sparkle:format="markdown"><![CDATA[## Features
+
+- **ASR server: word times for Cohere Transcribe 2.0.** Send `response_format=verbose_json` and `timestamp_granularities[]=word` to get a `words` list with the start and end of each word in seconds. (#698)
+  The `cuda-transformers` Docker image includes the `torchaudio` build this needs. In other installs, add the `torchaudio` build that matches your `torch`. Without it you still get the transcript, with an empty `words` list.
+  `verbose_json` responses now always include `words`, which is empty when word times were not requested or are not available.
+
+**Full changelog:** https://github.com/basnijholt/agent-cli/compare/v0.113.1...v0.114.0
+
+]]></description>
+            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.114.0/AgentCLI.zip" length="17051075" type="application/octet-stream" sparkle:edSignature="tH981OLeCWwWO4OmSCRK6A8W4V/Rdxdf934BAG+UvIsJQUYCMMgimEXu0t1r+UNeRhjVpMWphumj/GlbkJZ/Dw=="/>
+        </item>
+        <item>
             <title>0.113.1</title>
             <pubDate>Tue, 29 Dec 2026 07:47:00 +0000</pubDate>
             <link>https://github.com/basnijholt/agent-cli</link>
@@ -192,29 +211,6 @@ The first Qwen recording requires a model download and setup. No separate CLI in
 
 ]]></description>
             <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.109.0/AgentCLI.zip" length="19085380" type="application/octet-stream" sparkle:edSignature="o8oAdZemq11yQkkne/qoo1KSuP8Uvu2F0m+5qV8zRA2VgNhTdj89U11CzlZn6vy26GiTBrgW+k5tHp2C9sihAg=="/>
-        </item>
-        <item>
-            <title>0.108.4</title>
-            <pubDate>Thu, 01 Oct 2026 22:19:29 +0000</pubDate>
-            <link>https://github.com/basnijholt/agent-cli</link>
-            <sparkle:version>214</sparkle:version>
-            <sparkle:shortVersionString>0.108.4</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <description sparkle:format="markdown"><![CDATA[## Fixes
-
-- Fix Fn+Space recordings getting stuck when Fn is held long enough to start hold-to-record before Space is pressed. A second Fn+Space now stops the recording reliably, including slower key presses.
-- Preserve recording setup and release requests when switching from hold-to-record to toggle mode. Toggle recordings keep their usual clipboard behavior without automatically pasting into the focused field.
-- Allow Fn+Space to start a new recording if the preceding hold recording has already failed. While holding bare Fn during a toggle recording, the app now shows “Release Fn to stop transcription”.
-
-## Performance
-
-- Load CLI commands only when selected, reducing startup overhead for dictation and other commands.
-
-**Full changelog:** https://github.com/basnijholt/agent-cli/compare/v0.108.3...v0.108.4
-
-]]></description>
-            <enclosure url="https://github.com/basnijholt/agent-cli/releases/download/v0.108.4/AgentCLI.zip" length="19084206" type="application/octet-stream" sparkle:edSignature="l5DJ5z8Ysp4LfcV/Egni6OKbsQbZGsXOg/xln79S2+tp+i8ZmzZOSYeiAr1fPH601X9H7QxBRqNjiRIp8RDLCw=="/>
         </item>
     </channel>
 </rss>
